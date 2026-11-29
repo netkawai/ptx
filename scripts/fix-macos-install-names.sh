@@ -11,7 +11,7 @@
 # (see libvterm/README.md), so the install name points into the build tree
 # and this step is no longer wired into CMakeLists.txt. The script is kept
 # for anyone who reintroduces an external libvterm; re-add the POST_BUILD
-# command documented in .github/memory/2026-11-16-vendor-libvterm-as-shared-lib.md
+# command documented in docs/sessions/memory/2026-11-16-vendor-libvterm-as-shared-lib.md
 # if that happens.
 #
 # Usage: fix-macos-install-names.sh <binary>

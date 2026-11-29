@@ -47,6 +47,6 @@ Both layers were real; fixing only one leaves visible defects.
 
 ## Related notes
 
-- `.github/memory/2026-11-16-draw-box-drawing-characters-as-geometry.md`
-- `.github/memory/2026-11-16-libvterm-must-run-in-utf8-mode.md`
-- `.github/memory/2026-11-16-vendor-libvterm-as-shared-lib.md`
+- `docs/sessions/memory/2026-11-16-draw-box-drawing-characters-as-geometry.md`
+- `docs/sessions/memory/2026-11-16-libvterm-must-run-in-utf8-mode.md`
+- `docs/sessions/memory/2026-11-16-vendor-libvterm-as-shared-lib.md`

@@ -39,6 +39,8 @@ cmake -S . -B build && cmake --build build -j
 | Layout / metrics | `src/layout.c` |
 | String helpers | `src/strutil.c` |
 | Build helpers | `scripts/`, `CMakeLists.txt` |
+| Diagnostic & probe scripts | `scripts/diagnostics/` |
+| Documentation & sessions | `docs/` (`docs/sessions/`, `docs/AGENTS.md`) |
 | Vendored libvterm (MIT, own target) | `libvterm/` |
 
 ## Conventions
@@ -56,21 +58,30 @@ cmake -S . -B build && cmake --build build -j
   own directory. Patches belong in ptx's own sources, or are documented in
   `libvterm/README.md` as a deliberate local change.
 
+## Scripts location
+
+- **All scripts must go inside the repository.**
+- Never create temporary scripts or test probes in `/tmp` or outside the repository tree.
+- Build, maintenance, or packaging scripts belong in `scripts/`.
+- Diagnostic, repro, and investigative probe scripts belong in `scripts/diagnostics/` (or subdirectories under it, e.g. `scripts/diagnostics/boxdraw/`).
+
+## Memory notes & session history
+
+When we settle a design decision or document session outcomes, record it in `docs/sessions/`:
+
+- Architectural & design decisions: `docs/sessions/memory/YYYY-MM-DD-short-slug.md`.
+- Keep the existing frontmatter shape used by the other notes (title, date,
+  category, related, sources, original_query).
+- State the decision and the rationale, and link to the relevant files.
+- Investigation transcripts and session archives belong under `docs/sessions/` (e.g. `docs/sessions/<topic>/`).
+- Load memory and session history from `docs/` (`docs/sessions/memory/` and `docs/sessions/`). In OpenCode, nested instructions in `docs/AGENTS.md` are autoloaded as you inspect or explore `docs/`.
+- Never include secrets, tokens, credentials, or personal chat/session links.
+
 ## Verification
 
 - Build cleanly with `./build-ptx.sh`.
 - Launch `build/ptx` and confirm the shell works, resize behaves, scrollback and
   copy/paste still function.
-
-## Memory notes
-
-When we settle a design decision, record it in `.github/memory/`:
-
-- Filename: `YYYY-MM-DD-short-slug.md`.
-- Keep the existing frontmatter shape used by the other notes (title, date,
-  category, related, sources, original_query).
-- State the decision and the rationale, and link to the relevant files.
-- Never include secrets, tokens, credentials, or personal chat/session links.
 
 ## Do not commit
 

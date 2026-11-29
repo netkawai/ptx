@@ -53,7 +53,7 @@ The two bugs these probes separated:
    `tests/test_utf8.c`.
 
 See `docs/sessions/boxdraw/` for the full transcripts and
-`.github/memory/2026-11-16-*.md` for the decisions.
+`docs/sessions/memory/2026-11-16-*.md` for the decisions.
 
 ## Harness gotchas worth remembering
 

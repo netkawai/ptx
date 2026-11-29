@@ -14,7 +14,7 @@
  *   https://gitlab.gnome.org/GNOME/gtk/-/tree/main/gtk
  *   https://gitlab.gnome.org/GNOME/libadwaita/-/tree/main/src
  *
- * The rules (see .github/memory/2026-11-16-ui-toolkit-apis-must-mirror-gtk4.md):
+ * The rules (see docs/sessions/memory/2026-11-16-ui-toolkit-apis-must-mirror-gtk4.md):
  *   - Names are gtk_* equivalent ptx_* names with the same arguments, the
  *     same return values and the same side effects.
  *   - Objects are "classes" as in GObject: a struct with an embedded
