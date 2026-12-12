@@ -83,7 +83,14 @@ typedef struct PtxLayout PtxLayout;
  * @PTX_EVENT_NOTHING: an event that is not delivered (GDK_NOTHING)
  * @PTX_EVENT_CLOSE_REQUEST: the window close button was pressed
  *   (GDK_DELETE / `GtkWindow::close-request`)
- * @PTX_EVENT_CONFIGURE: the window was resized (GDK_CONFIGURE)
+ * @PTX_EVENT_CONFIGURE: the window was resized. GTK4 has no configure event
+ *   (GTK3's `GDK_CONFIGURE` was removed); GtkWindow reacts to the surface
+ *   size change and re-allocates its child, which ptx models as this event.
+ * @PTX_EVENT_EXPOSE: the window's contents must be repainted, e.g. after it
+ *   is uncovered, restored or moved between displays. GTK4 likewise has no
+ *   expose event: `gdk_surface_queue_render()` schedules a frame, and
+ *   `GtkWidget::draw` (with a `GtkSnapshot`) repaints the widget. ptx models
+ *   the requirement to repaint as this event.
  * @PTX_EVENT_KEY_PRESS: a key went down (GDK_KEY_PRESS)
  * @PTX_EVENT_KEY_RELEASE: a key went up (GDK_KEY_RELEASE)
  * @PTX_EVENT_BUTTON_PRESS: a pointer button went down (GDK_BUTTON_PRESS)
@@ -99,6 +106,7 @@ typedef enum {
     PTX_EVENT_NOTHING = 0,
     PTX_EVENT_CLOSE_REQUEST,
     PTX_EVENT_CONFIGURE,
+    PTX_EVENT_EXPOSE,
     PTX_EVENT_KEY_PRESS,
     PTX_EVENT_KEY_RELEASE,
     PTX_EVENT_BUTTON_PRESS,

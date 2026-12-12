@@ -156,11 +156,14 @@ void ptx_range_move_slider(PtxRange *self, PtxScrollType scroll) {
 }
 
 /* Fraction (0..1) of the way along the trough at which the slider starts and
- * how much of the trough it covers. GtkRange uses
- *   (value - lower) / (upper - lower)                      for the start
- *   page_size / (upper - lower)                            for the size
- * with the bottom of the model at the top of the widget for vertical,
- * non-inverted ranges. */
+ * how much of the trough it covers. The slider travels the whole trough, so
+ * `start` is `value` normalised over the *reachable* range
+ *   (value - lower) / (upper - page_size - lower)
+ * with the page size giving the slider length, `page_size / (upper - lower)`.
+ *
+ * A non-inverted range grows towards the bottom: the minimum sits at the top
+ * and the maximum at the bottom. An inverted range flips that, so the minimum
+ * sits at the bottom (the conventional terminal scrollbar). */
 static bool slider_fractions(const PtxRange *self, float *start, float *size) {
     double upper = range_upper(self);
     double lower = range_lower(self);
@@ -170,11 +173,15 @@ static bool slider_fractions(const PtxRange *self, float *start, float *size) {
     double span = upper - lower;
     if (span <= 0.0 || page <= 0.0) return false;
 
-    double s = (value - lower) / span;
     double z = page / span;
     if (z > 1.0) z = 1.0;
+
+    /* Normalise over the distance the slider can actually travel. */
+    double travel = span - page;
+    double s = travel > 0.0 ? (value - lower) / travel : 0.0;
     if (s < 0.0) s = 0.0;
-    if (s + z > 1.0) s = 1.0 - z;
+    if (s > 1.0) s = 1.0;
+    if (self->inverted) s = 1.0 - s;
 
     *start = (float)s;
     *size  = (float)z;

@@ -232,6 +232,12 @@ double ptx_range_get_value(PtxRange *self);
  *
  * Sets whether to invert the range direction.
  *
+ * The direction in which the slider moves is inverted: a non-inverted
+ * vertical range puts the minimum at the top and the maximum at the bottom
+ * (a scrollbar that grows away from the viewer), while an inverted one pins
+ * the minimum to the bottom. Scrolling, dragging and trough clicks are
+ * all flipped to match.
+ *
  * Since: 0.2
  *
  * Equivalent of: gtk_range_set_inverted()

@@ -65,6 +65,12 @@ static void test_slider_geometry(void) {
     assert(fabsf(slider.size.height - 20.0f) < 0.01f);
     assert(fabsf(slider.origin.y) < 0.01f);             /* at the top = value 0 */
 
+    /* The far end of the range puts the slider flush against the bottom. */
+    ptx_adjustment_set_value(a, 100);
+    assert(ptx_range_slider_geometry(&sb->range, 6.0f, &trough, &slider));
+    assert(fabsf(slider.origin.y + slider.size.height - 120.0f) < 0.01f);
+    ptx_adjustment_set_value(a, 0);
+
     /* Hidden when everything fits. */
     ptx_adjustment_set_page_size(a, 120);
     assert(!ptx_scrollbar_is_visible(sb));
@@ -91,11 +97,57 @@ static void test_drag_tracks_pointer(void) {
     puts("ok: drag tracks pointer, fine-tune is 1/10");
 }
 
+static void test_inverted_slider_geometry(void) {
+    PtxAdjustment *a = ptx_adjustment_new(0, 0, 120, 1, 20, 20);
+    PtxScrollbar *sb = ptx_scrollbar_new(PTX_ORIENTATION_VERTICAL, a);
+    ptx_scrollbar_allocate(sb, 100, 0, 12, 120);
+    /* Traditional terminal scrollbar: value 0 (live screen) sits at the
+     * bottom, the oldest history (max value) at the top. */
+    ptx_range_set_inverted(&sb->range, true);
+
+    PtxRect slider;
+    ptx_adjustment_set_value(a, 0);
+    assert(ptx_range_slider_geometry(&sb->range, 6.0f, NULL, &slider));
+    /* value 0: the page sits flush against the bottom of the 120px trough. */
+    assert(fabsf(slider.origin.y + slider.size.height - 120.0f) < 0.01f);
+
+    ptx_adjustment_set_value(a, 100);                   /* uppermost reachable */
+    assert(ptx_range_slider_geometry(&sb->range, 6.0f, NULL, &slider));
+    assert(fabsf(slider.origin.y) < 0.01f);             /* oldest history on top */
+
+    /* Dragging the slider down moves towards the bottom end (value 0). */
+    ptx_adjustment_set_value(a, 80);
+    ptx_scrollbar_drag(sb, 0, 100, 0, 150, 80);
+    assert(fabs(ptx_range_get_value(&sb->range) - 30.0) < 0.01);
+    /* Dragging up increases the value (scrolls back into history)... */
+    ptx_scrollbar_drag(sb, 0, 100, 0, 80, 80);
+    assert(fabs(ptx_range_get_value(&sb->range) - 100.0) < 0.01);
+    /* ...and stops at the end of the reachable range. */
+    ptx_scrollbar_drag(sb, 0, 100, 0, 20, 80);
+    assert(fabs(ptx_range_get_value(&sb->range) - 100.0) < 0.01);
+
+    /* Trough clicks are page moves decided by the value under the pointer,
+     * exactly like GtkRange: clicking above the slider (top of an inverted
+     * trough = older history) pages *forward* (back in time). */
+    ptx_adjustment_set_value(a, 40);
+    ptx_scrollbar_click_trough(sb, 106, 5.0f);          /* above the slider */
+    assert(fabs(ptx_range_get_value(&sb->range) - 60.0) < 0.01);
+    /* The bottom of the trough maps to value 0 (< current 60), so it pages
+     * backward: 60 - page_increment (20) = 40. */
+    ptx_scrollbar_click_trough(sb, 106, 115.0f);
+    assert(fabs(ptx_range_get_value(&sb->range) - 40.0) < 0.01);
+
+    ptx_scrollbar_free(sb);
+    ptx_adjustment_unref(a);
+    puts("ok: inverted slider sits at the bottom, drag/trough follow the pointer");
+}
+
 int main(void) {
     test_adjustment_bounds();
     test_configure_single_signal();
     test_page_click_centres();
     test_slider_geometry();
+    test_inverted_slider_geometry();
     test_drag_tracks_pointer();
     puts("all widget tests passed");
     return 0;

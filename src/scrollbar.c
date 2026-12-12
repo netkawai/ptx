@@ -81,26 +81,59 @@ bool ptx_scrollbar_hit_slider(PtxScrollbar *self, float x, float y) {
            y < ptx_rect_get_y(&slider) + ptx_rect_get_height(&slider);
 }
 
+/* Value that a pointer coordinate (y for vertical, x for horizontal) maps to,
+ * mirroring GtkRange's coord_to_value(): normalise the coordinate over the
+ * distance the slider can travel and flip it for an inverted range. */
+static double scrollbar_coord_to_value(PtxScrollbar *self, float coord) {
+    PtxRange *range = &self->range;
+    bool vertical = ptx_orientable_get_orientation(&range->orientable)
+                    == PTX_ORIENTATION_VERTICAL;
+    PtxRect a = range->allocation;
+    PtxRect slider;
+    if (!ptx_range_slider_geometry(range, 0.0f, NULL, &slider)) return 0.0;
+
+    float trough_length = vertical ? ptx_rect_get_height(&a)
+                                   : ptx_rect_get_width(&a);
+    float slider_length  = vertical ? ptx_rect_get_height(&slider)
+                                    : ptx_rect_get_width(&slider);
+    float start          = vertical ? ptx_rect_get_y(&a) : ptx_rect_get_x(&a);
+
+    double frac = trough_length == slider_length
+                      ? 1.0
+                      : (double)(coord - start) / (trough_length - slider_length);
+    if (frac < 0.0) frac = 0.0;
+    if (frac > 1.0) frac = 1.0;
+    if (ptx_range_get_inverted(range)) frac = 1.0 - frac;
+
+    PtxAdjustment *adj = ptx_range_get_adjustment(range);
+    return ptx_adjustment_get_lower(adj) +
+           frac * (ptx_adjustment_get_upper(adj) -
+                   ptx_adjustment_get_lower(adj) -
+                   ptx_adjustment_get_page_size(adj));
+}
+
 void ptx_scrollbar_click_trough(PtxScrollbar *self, float x, float y) {
-    PtxRect a = self->range.allocation;
-    if (ptx_orientable_get_orientation(&self->range.orientable)
-            == PTX_ORIENTATION_VERTICAL) {
-        /* Above the slider scrolls towards the top, below towards the
-         * bottom: PAGE_BACKWARD / PAGE_FORWARD, as GtkRange does. */
-        PtxRect slider;
-        bool has_slider = ptx_scrollbar_get_slider(self, &slider);
-        if (!has_slider) return;
-        float slider_y = ptx_rect_get_y(&slider);
-        if (y < slider_y)
-            ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_BACKWARD);
-        else if (y > slider_y + ptx_rect_get_height(&slider))
-            ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_FORWARD);
-    } else {
-        if (x < ptx_rect_get_x(&a) + ptx_rect_get_width(&a) / 2.0f)
-            ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_BACKWARD);
-        else
-            ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_FORWARD);
-    }
+    bool vertical = ptx_orientable_get_orientation(&self->range.orientable)
+                    == PTX_ORIENTATION_VERTICAL;
+    PtxRect slider;
+    if (!ptx_scrollbar_get_slider(self, &slider)) return;
+    /* A click on the slider itself is a drag, not a page move. */
+    if (vertical &&
+        y >= ptx_rect_get_y(&slider) &&
+        y < ptx_rect_get_y(&slider) + ptx_rect_get_height(&slider))
+        return;
+    if (!vertical &&
+        x >= ptx_rect_get_x(&slider) &&
+        x < ptx_rect_get_x(&slider) + ptx_rect_get_width(&slider))
+        return;
+
+    /* GtkRange: the click is "forward" when it maps to a value past the
+     * current one. Comparing values (rather than the pointer against the
+     * slider's screen position) is what makes an inverted range work. */
+    double click_value = scrollbar_coord_to_value(self, vertical ? y : x);
+    bool forward = click_value > ptx_range_get_value(&self->range);
+    ptx_range_move_slider(&self->range, forward ? PTX_SCROLL_PAGE_FORWARD
+                                                : PTX_SCROLL_PAGE_BACKWARD);
 }
 
 void ptx_scrollbar_drag(PtxScrollbar *self, float start_x, float start_y,
@@ -126,6 +159,10 @@ void ptx_scrollbar_drag(PtxScrollbar *self, float start_x, float start_y,
     if (travel < 1.0f) travel = 1.0f;
 
     float delta = vertical ? (y - start_y) : (x - start_x);
+
+    /* On an inverted range the slider sits lower for smaller values, so a
+     * downward drag has to *decrease* the value. */
+    if (ptx_range_get_inverted(&self->range)) delta = -delta;
 
     /* GtkRange fine-tuning: holding Shift while dragging moves at one tenth
      * of the pointer speed. */

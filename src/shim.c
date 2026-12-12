@@ -1163,6 +1163,14 @@ static void translate_event(const SDL_Event *e, PtxEvent *out) {
         out->configure.width = e->window.data1;
         out->configure.height = e->window.data2;
         break;
+    /* The backbuffer is undefined after the window is exposed, unminimised
+     * or moved between displays: repaint it, like GDK's expose. */
+    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_SHOWN:
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+        out->type = PTX_EVENT_EXPOSE;
+        break;
     case SDL_EVENT_TEXT_INPUT: {
         size_t len = strlen(e->text.text);
         if (len >= sizeof(out->text)) len = sizeof(out->text) - 1;

@@ -53,6 +53,12 @@ static void handle_event(PtxApplication *application, const PtxEvent *event,
         recompute_layout(app, event->configure.width, event->configure.height);
         break;
 
+    /* The window-system buffer is undefined after an expose, a resize or a
+     * restore; always repaint so stale pixels never survive. */
+    case PTX_EVENT_EXPOSE:
+        app_mark_dirty(app);
+        break;
+
     case PTX_EVENT_TEXT:
         if (app->alt_held) terminal_write(app, "\x1b", 1);
         terminal_write(app, event->text, strlen(event->text));
@@ -282,6 +288,13 @@ int main(int argc, char *argv[]) {
     vterm_set_utf8(app.vterm, 1);
     app.vts = vterm_obtain_screen(app.vterm);
     vterm_screen_set_callbacks(app.vts, &ptx_screen_callbacks, &app);
+    /* Allocate the alternate screen up front. Without it, SM/RM 1049 only
+     * wipes the primary screen: full-screen TUIs (opencode, vim, less) then
+     * leave their content behind when they quit, since the primary screen is
+     * never restored on 1049l. Enabling it must happen before the screen is
+     * reset/resized, as libvterm sizes the alt buffer from the terminal's
+     * construction size. */
+    vterm_screen_enable_altscreen(app.vts, 1);
     vterm_screen_reset(app.vts, 1);
 
     /* The viewport adjustment must exist before the layout pass, which sizes

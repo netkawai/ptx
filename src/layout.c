@@ -6,8 +6,13 @@
 void layout_init(TerminalApp *app) {
     app->vscrollbar = ptx_scrollbar_new(PTX_ORIENTATION_VERTICAL,
                                         app->vadjustment);
-    if (app->vscrollbar)
+    if (app->vscrollbar) {
         ptx_range_set_increments(&app->vscrollbar->range, 1.0, 1.0);
+        /* `value` counts lines scrolled *up* from the live screen, so the
+         * live view (value 0) belongs at the bottom of the trough and the
+         * oldest history at the top: the conventional terminal scrollbar. */
+        ptx_range_set_inverted(&app->vscrollbar->range, true);
+    }
 }
 
 void layout_free(TerminalApp *app) {
