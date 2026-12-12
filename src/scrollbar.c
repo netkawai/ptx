@@ -180,13 +180,24 @@ void ptx_scrollbar_render(PtxScrollbar *self, PtxScene *scene) {
      * it drawn so the gutter never jumps. */
     if (!ptx_scrollbar_is_visible(self)) return;
 
+    /* The slider is a pill as wide as the gutter's thumb; the trough spans
+     * only that width too, centred in the gutter. Passing the spread here is
+     * what gives the slider its width -- geometry computed with a spread of
+     * 0 yields a zero-width slider that would never be seen. */
+    float spread = ptx_scrollbar_is_active(self) ? THUMB_WIDTH_HOVER
+                                                  : THUMB_WIDTH;
     PtxRect trough, slider;
-    if (!ptx_scrollbar_get_slider(self, &slider)) return;
-    if (!ptx_range_slider_geometry(&self->range, 0.0f, &trough, &slider))
+    if (!ptx_range_slider_geometry(&self->range, spread, &trough, &slider))
         return;
 
     PtxRect a = self->range.allocation;
     bool active = ptx_scrollbar_is_active(self);
+    float cx = ptx_rect_get_x(&a) + ptx_rect_get_width(&a) / 2.0f;
+
+    /* Both the trough and the slider are centred in the gutter: geometry
+     * places them at the allocation's left edge, so shift by `cx` here. */
+    trough.origin.x = cx - ptx_rect_get_width(&trough) / 2.0f;
+    slider.origin.x = cx - ptx_rect_get_width(&slider) / 2.0f;
 
     /* Trough: nearly transparent, as in Adwaita (it exists for hit-testing). */
     PtxColor trough_color;
@@ -198,14 +209,13 @@ void ptx_scrollbar_render(PtxScrollbar *self, PtxScene *scene) {
     ptx_color_init(&slider_color, 120.0f / 255.0f, 120.0f / 255.0f,
                    120.0f / 255.0f, active ? 210.0f / 255.0f
                                            : 140.0f / 255.0f);
-    float cx = ptx_rect_get_x(&a) + ptx_rect_get_width(&a) / 2.0f;
     float sw = ptx_rect_get_width(&slider);
     float sh = ptx_rect_get_height(&slider) - THUMB_MARGIN * 2.0f;
     if (sh < 2.0f) sh = 2.0f;
 
     PtxCornerRadii radii = { sw / 2.0f, sw / 2.0f, sw / 2.0f, sw / 2.0f };
     ptx_snapshot_fill_rounded(scene,
-                              cx - sw / 2.0f,
+                              ptx_rect_get_x(&slider),
                               ptx_rect_get_y(&slider) + THUMB_MARGIN,
                               sw, sh, &radii, &slider_color);
 }

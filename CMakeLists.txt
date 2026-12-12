@@ -96,6 +96,25 @@ if(NOT MSVC)
 endif()
 add_test(NAME widgets COMMAND test_widgets)
 
+# Scrollbar pixel-level rendering: the slider must actually paint, be
+# bottom-anchored at the live screen, and move with the viewport value. This
+# is the "vertical scrollbar is invisible" regression.
+add_executable(test_scrollbar
+  tests/test_scrollbar.c
+  src/adjustment.c
+  src/orientable.c
+  src/range.c
+  src/scrollbar.c
+  src/ptx_draw.c
+  src/shim.c
+)
+target_include_directories(test_scrollbar PRIVATE src)
+target_link_libraries(test_scrollbar PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} m)
+if(NOT MSVC)
+  target_compile_options(test_scrollbar PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME scrollbar COMMAND test_scrollbar)
+
 add_executable(test_boxdraw tests/test_boxdraw.c src/boxdraw.c src/ptx_draw.c src/shim.c)
 target_include_directories(test_boxdraw PRIVATE src)
 target_link_libraries(test_boxdraw PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF})
