@@ -14,20 +14,32 @@
 #include <assert.h>
 #include <stdio.h>
 
+/* The test inspects pixels, so it reads the toolkit's CPU surface directly.
+ * Only tests do this; ptx itself never touches the backend here. */
 #include <SDL3/SDL.h>
 
-static int blank_slices(SDL_Renderer *ren, int gw, int gh,
-                        uint32_t cp, int count, int vertical) {
-    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-    SDL_RenderClear(ren);
+static int blank_slices(int gw, int gh, uint32_t cp, int count, int vertical) {
+    PtxError *error = NULL;
+    PtxScene *scene = ptx_scene_cpu_new(count * gw, count * gh, &error);
+    assert(scene && !error);
+
+    /* The scene paints on transparency; clear it to black so "ink" (a bright
+     * pixel) is unambiguous, the way the previous renderer-backed test did. */
+    PtxColor black = { 0.0f, 0.0f, 0.0f, 1.0f };
+    PtxRect all = PTX_RECT_INIT(0, 0, (float)(count * gw),
+                                (float)(count * gh));
+    ptx_snapshot_append_color(scene, &black, &all);
+
+    PtxColor color = { 1.0f, 1.0f, 1.0f, 1.0f };
     for (int i = 0; i < count; i++) {
-        boxdraw_draw(ren, cp,
+        boxdraw_draw(scene, cp,
                      (float)(vertical ? 0 : i * gw),
                      (float)(vertical ? i * gh : 0),
-                     (float)gw, (float)gh, 0xFFFFFF);
+                     (float)gw, (float)gh, &color);
     }
+    assert(!ptx_scene_get_error(scene));
 
-    SDL_Surface *s = SDL_RenderReadPixels(ren, NULL);
+    SDL_Surface *s = ptx_scene_get_pixels(scene, NULL, NULL);
     assert(s);
     Uint32 *px = (Uint32 *)s->pixels;
     SDL_PixelFormatDetails *det =
@@ -47,7 +59,7 @@ static int blank_slices(SDL_Renderer *ren, int gw, int gh,
         }
         if (!ink) blanks++;
     }
-    SDL_DestroySurface(s);
+    ptx_scene_free(scene);
     return blanks;
 }
 
@@ -72,21 +84,14 @@ int main(void) {
 
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_Init(SDL_INIT_VIDEO);
-    SDL_Window *win = SDL_CreateWindow("t", 320, 320, SDL_WINDOW_HIDDEN);
-    SDL_Renderer *ren = SDL_CreateRenderer(win, NULL);
-    assert(win && ren);
 
     /* An 11x20 cell is an awkward, non-integer-friendly metric; joins must
      * still be seamless. */
     const int gw = 11, gh = 20;
-    SDL_DestroyWindow(win);
-    win = SDL_CreateWindow("t", gw * 20, gh * 20, SDL_WINDOW_HIDDEN);
-    ren = SDL_CreateRenderer(win, NULL);
-    assert(win && ren);
-    assert(blank_slices(ren, gw, gh, 0x2500, 20, 0) == 0);  /* ─ */
-    assert(blank_slices(ren, gw, gh, 0x2502, 20, 1) == 0);  /* │ */
-    assert(blank_slices(ren, gw, gh, 0x2550, 20, 0) == 0);  /* ═ */
-    assert(blank_slices(ren, gw, gh, 0x2551, 20, 1) == 0);  /* ║ */
+    assert(blank_slices(gw, gh, 0x2500, 20, 0) == 0);  /* ─ */
+    assert(blank_slices(gw, gh, 0x2502, 20, 1) == 0);  /* │ */
+    assert(blank_slices(gw, gh, 0x2550, 20, 0) == 0);  /* ═ */
+    assert(blank_slices(gw, gh, 0x2551, 20, 1) == 0);  /* ║ */
 
     printf("all boxdraw tests passed\n");
     return 0;

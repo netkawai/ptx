@@ -3,6 +3,7 @@
 
 #include "adjustment.h"
 #include "orientable.h"
+#include "ptx_geometry.h"
 
 #include <stdbool.h>
 
@@ -92,21 +93,17 @@ typedef enum {
 
 /**
  * PtxRect:
- * @x: x coordinate of the top-left corner
- * @y: y coordinate of the top-left corner
- * @w: width
- * @h: height
+ * @origin: (not introspectable): the top-left corner
+ * @size: (not introspectable): the extent
  *
  * A rectangle in viewport pixels.
  *
  * Since: 0.2
  *
- * ptx extension: GDK's #GdkRectangle is integer-based; ptx uses floats
- * because the sliders are half-pixel positioned.
+ * ptx extension: GDK's #GdkRectangle is integer-based; ptx uses the float
+ * graphene-style `PtxRect` (ptx_geometry.h) because sliders are positioned at
+ * half pixels.
  */
-typedef struct {
-    float x, y, w, h;
-} PtxRect;
 
 struct PtxRange {
     PtxOrientable orientable;

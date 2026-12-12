@@ -1,8 +1,7 @@
 #include "layout.h"
 #include "buffer.h"
+#include "ptx.h"
 #include "scrollbar.h"
-
-#include <sys/ioctl.h>
 
 void layout_init(TerminalApp *app) {
     app->vscrollbar = ptx_scrollbar_new(PTX_ORIENTATION_VERTICAL,
@@ -31,17 +30,11 @@ void recompute_layout(TerminalApp *app, int w, int h) {
     app->cols = cols;
     app->rows = rows;
 
-    SDL_LockMutex(app->vterm_lock);
+    ptx_mutex_lock(app->vterm_lock);
     vterm_set_size(app->vterm, rows, cols);
-    SDL_UnlockMutex(app->vterm_lock);
+    ptx_mutex_unlock(app->vterm_lock);
 
-    struct winsize ws = {
-        .ws_row = (unsigned short)rows,
-        .ws_col = (unsigned short)cols,
-        .ws_xpixel = (unsigned short)w,
-        .ws_ypixel = (unsigned short)h,
-    };
-    ioctl(app->pty_master, TIOCSWINSZ, &ws);
+    ptx_io_set_winsize(app->pty_master, rows, cols, w, h);
 
     /* The scrollbar lives in the right gutter; `page_size` is the number of
      * rows on screen, so the slider covers exactly the visible portion. */

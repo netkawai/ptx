@@ -9,6 +9,9 @@ bool terminal_spawn(TerminalApp *app);
 /* Write bytes to the child, handling partial writes and EAGAIN. */
 void terminal_write(TerminalApp *app, const char *buf, size_t len);
 
+/* Kill and reap the shell, stop the reader thread and close the pty. */
+void terminal_free(TerminalApp *app);
+
 /* libvterm screen callbacks. Register with
  * vterm_screen_set_callbacks(app->vts, &ptx_screen_callbacks, app). */
 extern VTermScreenCallbacks ptx_screen_callbacks;

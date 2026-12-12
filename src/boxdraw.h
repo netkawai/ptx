@@ -1,7 +1,8 @@
 #ifndef PTX_BOXDRAW_H
 #define PTX_BOXDRAW_H
 
-#include <SDL3/SDL.h>
+#include "ptx_scene.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -23,11 +24,12 @@
 bool boxdraw_has_codepoint(uint32_t cp);
 
 /*
- * Draw one cell. The cell is the rectangle (x, y, w, h); `fg` is the
- * assembled 0xRRGGBB colour. Returns false if `cp` is not handled, in which
- * case the caller should render it with the font.
+ * Append one cell to @scene. The cell is the rectangle (x, y, w, h); its fill
+ * is @color. Returns false if `cp` is not handled, in which case the caller
+ * should render it with the font.
  */
-bool boxdraw_draw(SDL_Renderer *renderer, uint32_t cp,
-                  float x, float y, float w, float h, uint32_t fg);
+bool boxdraw_draw(PtxScene *scene, uint32_t cp,
+                  float x, float y, float w, float h,
+                  const PtxColor *color);
 
 #endif /* PTX_BOXDRAW_H */

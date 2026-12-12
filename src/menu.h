@@ -2,6 +2,7 @@
 #define PTX_MENU_H
 
 #include "app.h"
+#include "ptx.h"
 
 /* Open the context menu with its top-left near (x, y), clamped on screen. */
 void menu_open(TerminalApp *app, float x, float y);
@@ -17,6 +18,6 @@ int menu_hit(TerminalApp *app, float mx, float my);
 void menu_activate(TerminalApp *app, int item);
 
 /* Draw the menu on top of everything else. */
-void draw_context_menu(TerminalApp *app);
+void draw_context_menu(TerminalApp *app, PtxScene *scene);
 
 #endif /* PTX_MENU_H */

@@ -61,9 +61,9 @@ static void test_slider_geometry(void) {
 
     PtxRect trough, slider;
     assert(ptx_range_slider_geometry(&sb->range, 6.0f, &trough, &slider));
-    assert(trough.x == 100 && trough.w == 6 && trough.h == 120);    /* page is 1/6 of the range -> slider is 1/6 of a 120px trough */
-    assert(fabsf(slider.h - 20.0f) < 0.01f);
-    assert(fabsf(slider.y) < 0.01f);             /* at the top = value 0 */
+    assert(trough.origin.x == 100 && trough.size.width == 6 && trough.size.height == 120);    /* page is 1/6 of the range -> slider is 1/6 of a 120px trough */
+    assert(fabsf(slider.size.height - 20.0f) < 0.01f);
+    assert(fabsf(slider.origin.y) < 0.01f);             /* at the top = value 0 */
 
     /* Hidden when everything fits. */
     ptx_adjustment_set_page_size(a, 120);

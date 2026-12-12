@@ -52,6 +52,9 @@ int row_width(TerminalApp *app, int index);
  * first, followed by the live screen rows. `index` is a combined row index.
  * Always fills `out` (empty cells get zeroed/default values) so backgrounds
  * still render for blank regions.
+ *
+ * Live-screen reads take the vterm lock themselves; callers must not hold it
+ * (or must be the PTY reader, which is serialised by construction).
  */
 bool combined_get_cell(TerminalApp *app, int index, int col, SbCell *out);
 

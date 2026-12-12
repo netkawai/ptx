@@ -1,12 +1,13 @@
+#define _POSIX_C_SOURCE 200809L   /* setenv, forkpty, ioctl */
+
 #include "terminal.h"
 #include "buffer.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>   /* struct winsize */
+#include <sys/wait.h>
 #include <unistd.h>
 
 /*
@@ -81,25 +82,25 @@ VTermScreenCallbacks ptx_screen_callbacks = {
 
 static int pty_read_worker(void *data) {
     TerminalApp *app = data;
-    char read_buffer[4096];
 
     while (app->running) {
-        ssize_t bytes_read = read(app->pty_master, read_buffer, sizeof(read_buffer));
-        if (bytes_read < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
-                SDL_Delay(4);
-                continue;
-            }
-            app->running = false;
-            break;
+        void *bytes = ptx_io_read(app->pty_master, 4096);
+        if (!bytes) {
+            /* Nothing available (EAGAIN) or the child is gone. The helper
+             * returns NULL for both; a closed pty shows up as EOF below. */
+            if (!app->running) break;
+            ptx_usleep(4000);
+            continue;
         }
-        if (bytes_read == 0) {
-            app->running = false;   /* EOF: the shell exited on its own */
-            break;
-        }
-        SDL_LockMutex(app->vterm_lock);
-        vterm_input_write(app->vterm, read_buffer, (size_t)bytes_read);
-        SDL_UnlockMutex(app->vterm_lock);
+
+        size_t size = 0;
+        const char *data_bytes = ptx_bytes_get_data(bytes, &size);
+
+        ptx_mutex_lock(app->vterm_lock);
+        vterm_input_write(app->vterm, data_bytes, size);
+        ptx_mutex_unlock(app->vterm_lock);
+
+        ptx_bytes_unref(bytes);
         app_mark_dirty(app);
     }
     return 0;
@@ -143,20 +144,35 @@ bool terminal_spawn(TerminalApp *app) {
         _exit(EXIT_FAILURE);
     }
 
-    int flags = fcntl(app->pty_master, F_GETFL, 0);
-    if (flags != -1) fcntl(app->pty_master, F_SETFL, flags | O_NONBLOCK);
+    ptx_io_set_nonblocking(app->pty_master);
 
-    app->read_thread = SDL_CreateThread(pty_read_worker, "PTY_Reader", app);
-    return true;
+    app->read_thread = ptx_thread_new("PTY_Reader", pty_read_worker, app);
+    return app->read_thread != NULL;
 }
 
 void terminal_write(TerminalApp *app, const char *buf, size_t len) {
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(app->pty_master, buf + off, len - off);
-        if (n > 0) { off += (size_t)n; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { SDL_Delay(1); continue; }
-        break;
+    ptx_io_write_all(app->pty_master, buf, len);
+}
+
+void terminal_free(TerminalApp *app) {
+    ptx_io_close(app->pty_master);
+    app->pty_master = -1;
+
+    if (app->read_thread) {
+        app->running = false;
+        ptx_thread_join(app->read_thread);
+        app->read_thread = NULL;
+    }
+
+    if (app->shell_pid > 0) {
+        kill(app->shell_pid, SIGKILL);
+        /* Non-blocking reap: a shell stuck in an uninterruptible sleep must
+         * not freeze application shutdown. */
+        for (int attempt = 0; attempt < 100; attempt++) {
+            pid_t reaped = waitpid(app->shell_pid, NULL, WNOHANG);
+            if (reaped == app->shell_pid || reaped < 0) break;
+            ptx_usleep(10 * 1000);
+        }
+        app->shell_pid = -1;
     }
 }

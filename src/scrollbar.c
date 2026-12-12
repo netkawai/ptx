@@ -1,6 +1,6 @@
 #include "scrollbar.h"
-#include "app.h"
-#include "sdl_private.h"
+#include "ptx.h"
+#include "ptx_draw.h"
 
 #include <stdlib.h>
 
@@ -9,12 +9,6 @@
 #define THUMB_WIDTH       6.0f
 #define THUMB_WIDTH_HOVER 9.0f
 #define THUMB_MARGIN      2.0f
-
-/* Adwaita colours, as the theme draws them: a barely-there trough and a
- * translucent grey slider that darkens while the bar is active. */
-#define TROUGH_RGBA       0, 0, 0, 25
-#define SLIDER_RGBA       120, 120, 120, 140
-#define SLIDER_RGBA_HOVER 120, 120, 120, 210
 
 /* A scrollbar owns the adjustment only when it created it (GTK passes the
  * adjustment straight through when the caller supplies one). */
@@ -64,7 +58,7 @@ bool ptx_scrollbar_is_active(PtxScrollbar *self) {
 
 bool ptx_scrollbar_get_slider(PtxScrollbar *self, PtxRect *slider) {
     if (!ptx_scrollbar_is_visible(self)) {
-        *slider = (PtxRect){0};
+        *slider = PTX_RECT_INIT(0, 0, 0, 0);
         return false;
     }
     float spread = ptx_scrollbar_is_active(self) ? THUMB_WIDTH_HOVER
@@ -73,8 +67,7 @@ bool ptx_scrollbar_get_slider(PtxScrollbar *self, PtxRect *slider) {
 }
 
 bool ptx_scrollbar_hit(PtxScrollbar *self, float x, float y) {
-    PtxRect a = self->range.allocation;
-    return x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
+    return ptx_rect_contains_point(&self->range.allocation, x, y);
 }
 
 bool ptx_scrollbar_hit_slider(PtxScrollbar *self, float x, float y) {
@@ -83,8 +76,9 @@ bool ptx_scrollbar_hit_slider(PtxScrollbar *self, float x, float y) {
     /* Keep the full gutter width as the grab area: Adwaita widens the slider
      * on hover, so hit-testing the thin idle shape would feel inconsistent. */
     PtxRect a = self->range.allocation;
-    return x >= a.x && x < a.x + a.w &&
-           y >= slider.y && y < slider.y + slider.h;
+    return x >= ptx_rect_get_x(&a) && x < ptx_rect_get_x(&a) + ptx_rect_get_width(&a) &&
+           y >= ptx_rect_get_y(&slider) &&
+           y < ptx_rect_get_y(&slider) + ptx_rect_get_height(&slider);
 }
 
 void ptx_scrollbar_click_trough(PtxScrollbar *self, float x, float y) {
@@ -96,12 +90,13 @@ void ptx_scrollbar_click_trough(PtxScrollbar *self, float x, float y) {
         PtxRect slider;
         bool has_slider = ptx_scrollbar_get_slider(self, &slider);
         if (!has_slider) return;
-        if (y < slider.y)
+        float slider_y = ptx_rect_get_y(&slider);
+        if (y < slider_y)
             ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_BACKWARD);
-        else if (y > slider.y + slider.h)
+        else if (y > slider_y + ptx_rect_get_height(&slider))
             ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_FORWARD);
     } else {
-        if (x < a.x + a.w / 2.0f)
+        if (x < ptx_rect_get_x(&a) + ptx_rect_get_width(&a) / 2.0f)
             ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_BACKWARD);
         else
             ptx_range_move_slider(&self->range, PTX_SCROLL_PAGE_FORWARD);
@@ -114,7 +109,7 @@ void ptx_scrollbar_drag(PtxScrollbar *self, float start_x, float start_y,
     bool vertical = ptx_orientable_get_orientation(&self->range.orientable)
                     == PTX_ORIENTATION_VERTICAL;
 
-    float length = vertical ? (a.h - a.y) : (a.w);
+    float length = vertical ? ptx_rect_get_height(&a) : ptx_rect_get_width(&a);
     if (length <= 0.0f) return;
 
     PtxAdjustment *adj = ptx_scrollbar_get_adjustment(self);
@@ -140,39 +135,40 @@ void ptx_scrollbar_drag(PtxScrollbar *self, float start_x, float start_y,
     ptx_range_set_value(&self->range, value);
 }
 
-void ptx_scrollbar_render(PtxScrollbar *self, SDL_Renderer *renderer) {
-    PtxRect trough, slider;
-    PtxRect a = self->range.allocation;
+void ptx_scrollbar_render(PtxScrollbar *self, PtxScene *scene) {
+    if (!scene) return;
 
     /* GtkScrollbar draws nothing when the page covers the whole range; with
      * overlay scrolling Adwaita additionally fades out when idle. ptx keeps
      * it drawn so the gutter never jumps. */
     if (!ptx_scrollbar_is_visible(self)) return;
 
-    bool active = self->hovering || self->dragging;
-    float spread = active ? THUMB_WIDTH_HOVER : THUMB_WIDTH;
-
-    if (!ptx_range_slider_geometry(&self->range, spread, &trough, &slider))
+    PtxRect trough, slider;
+    if (!ptx_scrollbar_get_slider(self, &slider)) return;
+    if (!ptx_range_slider_geometry(&self->range, 0.0f, &trough, &slider))
         return;
 
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    PtxRect a = self->range.allocation;
+    bool active = ptx_scrollbar_is_active(self);
 
-    /* Trough (transparent in Adwaita: it exists for hit-testing only). */
-    SDL_SetRenderDrawColor(renderer, TROUGH_RGBA);
-    SDL_FRect tr = { trough.x, trough.y, trough.w, trough.h };
-    SDL_RenderFillRect(renderer, &tr);
+    /* Trough: nearly transparent, as in Adwaita (it exists for hit-testing). */
+    PtxColor trough_color;
+    ptx_color_init(&trough_color, 0.0f, 0.0f, 0.0f, 25.0f / 255.0f);
+    ptx_snapshot_append_color(scene, &trough_color, &trough);
 
-    /* Slider: rounded, centred in the gutter, thicker while active. */
-    float cx = a.x + a.w / 2.0f;
-    SDL_FRect sr = { cx - slider.w / 2.0f,
-                     slider.y + THUMB_MARGIN,
-                     slider.w,
-                     slider.h - THUMB_MARGIN * 2.0f };
-    if (sr.h < 2.0f) sr.h = 2.0f;
+    /* Slider: a translucent pill, thicker while active. */
+    PtxColor slider_color;
+    ptx_color_init(&slider_color, 120.0f / 255.0f, 120.0f / 255.0f,
+                   120.0f / 255.0f, active ? 210.0f / 255.0f
+                                           : 140.0f / 255.0f);
+    float cx = ptx_rect_get_x(&a) + ptx_rect_get_width(&a) / 2.0f;
+    float sw = ptx_rect_get_width(&slider);
+    float sh = ptx_rect_get_height(&slider) - THUMB_MARGIN * 2.0f;
+    if (sh < 2.0f) sh = 2.0f;
 
-    if (active) SDL_SetRenderDrawColor(renderer, SLIDER_RGBA_HOVER);
-    else        SDL_SetRenderDrawColor(renderer, SLIDER_RGBA);
-
-    /* Adwaita draws a fully rounded pill: radius = half the slider width. */
-    ptx_sdl_fill_rounded_rect(renderer, sr, sr.w / 2.0f);
+    PtxCornerRadii radii = { sw / 2.0f, sw / 2.0f, sw / 2.0f, sw / 2.0f };
+    ptx_snapshot_fill_rounded(scene,
+                              cx - sw / 2.0f,
+                              ptx_rect_get_y(&slider) + THUMB_MARGIN,
+                              sw, sh, &radii, &slider_color);
 }

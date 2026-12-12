@@ -8,6 +8,10 @@ Project guidance for agents working in this repository.
 VT/ANSI parsing and **SDL3 + SDL3_ttf** for rendering and input. It targets
 Linux (including Wayland) and macOS.
 
+The SDL3 backend is hidden behind a small GLib/GTK4/libadwaita-shaped
+abstraction layer (`src/ptx*.h` + `src/shim.c`); see "UI abstraction layer"
+below and `docs/sessions/memory/2026-12-11-ui-abstraction-layer.md`.
+
 ## Build and run
 
 ```sh
@@ -29,6 +33,9 @@ cmake -S . -B build && cmake --build build -j
 | Area | Files |
 | --- | --- |
 | Entry point / main loop | `src/main.c` |
+| UI abstraction layer (GTK4/GLib semantics) | `src/ptx.h` (umbrella), `src/ptx_types.h`, `src/ptx_error.h`, `src/ptx_geometry.h`, `src/ptx_scene.h`, `src/ptx_text.h`, `src/ptx_core.h`, `src/ptx_io.h`, `src/ptx_input.h`, `src/ptx_draw.h` |
+| SDL3 backend (the only vendor consumer) | `src/shim.c` |
+| Widget layer (PtxAdjustment/Range/Scrollbar) | `src/adjustment.*`, `src/range.*`, `src/scrollbar.*`, `src/orientable.*`, `src/adwaita.h` |
 | Shared types and tunables | `src/app.h` (`TerminalApp`, font/scrollback/menu constants) |
 | PTY + libvterm wiring | `src/terminal.c`, `src/terminal.h` |
 | Screen buffer and scrollback | `src/buffer.c`, `src/cell.c` |
@@ -57,6 +64,31 @@ cmake -S . -B build && cmake --build build -j
 - Do not edit `libvterm/`; it is upstream MIT code kept byte-for-byte in its
   own directory. Patches belong in ptx's own sources, or are documented in
   `libvterm/README.md` as a deliberate local change.
+
+## UI abstraction layer
+
+High-level ptx code (`main.c`, `render.c`, `terminal.c`, `layout.c`, `input.c`,
+`menu.c`, `selection.c`, `buffer.c`, the widget headers, ...) must not name the
+backend. Only `src/shim.c` and program tests may `#include <SDL3/...>` or call
+`SDL_*` / `TTF_*`.
+
+- Every toolkit type mirrors the upstream one it will eventually be swapped
+  for: `PtxError`=GError, `PtxMutex`=GMutex, `PtxThread`=GThread,
+  `PtxClipboard`=GdkClipboard, `PtxScene`=GtkSnapshot/GskRenderNode,
+  `PtxLayout`=PangoLayout, `PtxApplication`=GtkApplication/Window,
+  `PtxMainContext`=GMainContext, `PtxRect`/`PtxColor`=graphene/GdkRGBA.
+- Function names are `gtk_*`/`g_*`/`gdk_*` equivalents with a `ptx_` prefix and
+  the same arguments/return values (see the per-function `Equivalent of:`
+  lines). Keep that one-to-one mapping so the backend can be replaced by
+  re-implementing `shim.c` against the real libraries.
+- Drawing goes through the snapshot/scene API (`ptx_renderer_begin*`,
+  `ptx_snapshot_append_*`, `ptx_renderer_end`), never a raw renderer call.
+- If you need a new primitive, add it to a `ptx_*.h` header with an
+  `Equivalent of:` note and implement it in `shim.c`; do not poke the backend
+  from app code.
+- Function-like constants (`PtxModifierType`, `PtxEventType`, `PtxEvent`) are
+  mirrored to GDK's tagged-union event model (`event->button.x`,
+  `event->key.key`, `event->scroll.direction`, ...).
 
 ## Scripts location
 

@@ -31,13 +31,14 @@ PtxAdjustment *ptx_adjustment_new(double value,
 
     self->lower          = lower;
     self->upper          = upper;
-    self->value          = lower;
     self->step_increment = step_increment;
     self->page_increment = page_increment;
     self->page_size      = page_size;
-    self->old_value      = lower;
-
-    ptx_adjustment_set_value(self, value);
+    /* Start from the requested value and clamp against the bounds that were
+     * just installed (starting from 0 would clamp `upper`-dependent values
+     * against an upper bound of 0, as GTK's constructor is careful not to). */
+    self->value          = clamp_value(self, value);
+    self->old_value      = self->value;
     return self;
 }
 

@@ -1,5 +1,6 @@
 #include "selection.h"
 #include "buffer.h"
+#include "ptx.h"
 #include "strutil.h"
 #include "terminal.h"
 
@@ -29,8 +30,6 @@ bool cell_selected(TerminalApp *app, int row, int col) {
 void copy_selection(TerminalApp *app) {
     if (!app->has_selection) return;
 
-    SDL_LockMutex(app->vterm_lock);
-
     int sr, sc, er, ec;
     sel_normalize(app, &sr, &sc, &er, &ec);
 
@@ -44,6 +43,7 @@ void copy_selection(TerminalApp *app) {
         StrBuf line = {0};
         for (int col = c0; col <= c1; col++) {
             SbCell cell;
+            /* combined_get_cell() takes the vterm lock itself. */
             if (!combined_get_cell(app, row, col, &cell)) continue;
             if (cell.width == 0) continue;         /* wide-char continuation */
             if (cell.chars[0] == 0) { strbuf_append(&line, " ", 1); continue; }
@@ -62,25 +62,30 @@ void copy_selection(TerminalApp *app) {
         free(line.data);
     }
 
-    SDL_UnlockMutex(app->vterm_lock);
-
     if (out.len > 0) {
-        SDL_SetClipboardText(out.data);
-        SDL_SetPrimarySelectionText(out.data);   /* Linux middle-click paste */
+        ptx_clipboard_set_content(ptx_clipboard_get_default(), out.data);
+        ptx_clipboard_set_content(ptx_clipboard_get_primary(), out.data);
     }
     free(out.data);
 }
 
 void paste_clipboard(TerminalApp *app) {
-    char *text = SDL_GetClipboardText();
-    if (!text) return;
+    void *content = ptx_clipboard_get_content(ptx_clipboard_get_default());
+    if (!content) return;
 
-    /* Normalise line endings: a raw terminal wants CR for "Enter". */
-    size_t n = strlen(text);
-    for (size_t i = 0; i < n; i++)
-        if (text[i] == '\n') text[i] = '\r';
-
-    if (n > 0) terminal_write(app, text, n);
-    SDL_free(text);
+    size_t n = 0;
+    const char *text = ptx_bytes_get_data(content, &n);
+    if (text && n > 0) {
+        /* Normalise line endings: a raw terminal wants CR for "Enter". */
+        char *copy = malloc(n);
+        if (copy) {
+            memcpy(copy, text, n);
+            for (size_t i = 0; i < n; i++)
+                if (copy[i] == '\n') copy[i] = '\r';
+            terminal_write(app, copy, n);
+            free(copy);
+        }
+    }
+    ptx_bytes_unref(content);
     scroll_to_end(app);
 }

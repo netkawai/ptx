@@ -2,9 +2,9 @@
 #define PTX_SCROLLBAR_H
 
 #include "range.h"
+#include "ptx_scene.h"
 
 #include <stdbool.h>
-#include <SDL3/SDL.h>
 
 /*
  * PtxScrollbar:
@@ -252,7 +252,7 @@ void ptx_scrollbar_drag(PtxScrollbar *self, float start_x, float start_y,
 /**
  * ptx_scrollbar_render:
  * @self: a `PtxScrollbar`
- * @renderer: the SDL renderer to draw with
+ * @scene: the `PtxScene` to draw into
  *
  * Draws the trough and the slider.
  *
@@ -260,6 +260,6 @@ void ptx_scrollbar_drag(PtxScrollbar *self, float start_x, float start_y,
  *
  * ptx extension: in GTK this is the snapshot vfunc.
  */
-void ptx_scrollbar_render(PtxScrollbar *self, SDL_Renderer *renderer);
+void ptx_scrollbar_render(PtxScrollbar *self, PtxScene *scene);
 
 #endif /* PTX_SCROLLBAR_H */

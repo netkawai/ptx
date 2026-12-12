@@ -3,6 +3,7 @@
 #include "input.h"
 #include "layout.h"
 #include "menu.h"
+#include "ptx.h"
 #include "render.h"
 #include "scrollbar.h"
 #include "selection.h"
@@ -11,8 +12,6 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 /* Scrollbar drag state, kept here so the widget stays application-agnostic. */
 static struct {
@@ -28,7 +27,8 @@ static void scrollbar_begin_drag(TerminalApp *app, float mx, float my) {
     sb_drag.start_y = my;
     sb_drag.start_value = ptx_range_get_value(&app->vscrollbar->range);
     app->vscrollbar->dragging = true;
-    app->vscrollbar->fine_tune = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+    app->vscrollbar->fine_tune =
+        (ptx_input_get_modifier_state() & PTX_MOD_SHIFT) != 0;
     app_mark_dirty(app);
 }
 
@@ -40,55 +40,60 @@ static void scrollbar_end_drag(TerminalApp *app) {
     app_mark_dirty(app);
 }
 
-static void handle_event(TerminalApp *app, const SDL_Event *event) {
+static void handle_event(PtxApplication *application, const PtxEvent *event,
+                         void *user_data) {
+    TerminalApp *app = user_data;
+    (void)application;
     switch (event->type) {
-    case SDL_EVENT_QUIT:
+    case PTX_EVENT_CLOSE_REQUEST:
         app->running = false;
         break;
 
-    case SDL_EVENT_WINDOW_RESIZED:
-        recompute_layout(app, event->window.data1, event->window.data2);
+    case PTX_EVENT_CONFIGURE:
+        recompute_layout(app, event->configure.width, event->configure.height);
         break;
 
-    case SDL_EVENT_TEXT_INPUT:
+    case PTX_EVENT_TEXT:
         if (app->alt_held) terminal_write(app, "\x1b", 1);
-        terminal_write(app, event->text.text, strlen(event->text.text));
+        terminal_write(app, event->text, strlen(event->text));
         scroll_to_end(app);
         break;
 
-    case SDL_EVENT_KEY_DOWN:
-        app->alt_held = (event->key.mod & SDL_KMOD_ALT) != 0;
+    case PTX_EVENT_KEY_PRESS:
+        app->alt_held = (event->key.state & PTX_MOD_ALT) != 0;
         if (app->menu_visible) {
-            bool was_escape = (event->key.key == SDLK_ESCAPE);
+            bool was_escape = (event->key.key == PTX_KEY_ESCAPE);
             menu_close(app);
             if (!was_escape)
-                handle_key(app, event->key.key, event->key.mod);
+                handle_key(app, event->key.key, event->key.state);
         } else {
-            handle_key(app, event->key.key, event->key.mod);
+            handle_key(app, event->key.key, event->key.state);
         }
         break;
 
-    case SDL_EVENT_KEY_UP:
-        app->alt_held = (event->key.mod & SDL_KMOD_ALT) != 0;
+    case PTX_EVENT_KEY_RELEASE:
+        app->alt_held = (event->key.state & PTX_MOD_ALT) != 0;
         break;
 
-    case SDL_EVENT_MOUSE_WHEEL:
+    case PTX_EVENT_SCROLL:
         if (app->menu_visible)
             menu_close(app);
         else
-            scroll_view_wheel(app, event->wheel.y);
+            scroll_view_wheel(app, event->scroll.direction,
+                              event->scroll.delta_y);
         break;
 
-    case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+    case PTX_EVENT_BUTTON_PRESS: {
         float mx = event->button.x, my = event->button.y;
-        SDL_Keymod mod = SDL_GetModState();
+        uint32_t mod = ptx_input_get_modifier_state();
 
         /* Shift+Right click, or Shift+Ctrl+click on macOS, opens the context
-         * menu. SDL may report Ctrl+click as a right click, so both spellings
-         * are accepted. */
+         * menu. The toolkit may report Ctrl+click as a right click, so both
+         * spellings are accepted. */
         bool menu_trigger =
-            (event->button.button == SDL_BUTTON_RIGHT && (mod & SDL_KMOD_SHIFT)) ||
-            (event->button.button == SDL_BUTTON_LEFT  && (mod & SDL_KMOD_SHIFT) && (mod & SDL_KMOD_CTRL));
+            (event->button.button == PTX_BUTTON_SECONDARY && (mod & PTX_MOD_SHIFT)) ||
+            (event->button.button == PTX_BUTTON_PRIMARY &&
+             (mod & PTX_MOD_SHIFT) && (mod & PTX_MOD_CONTROL));
 
         if (menu_trigger) {
             menu_open(app, mx, my);
@@ -101,7 +106,7 @@ static void handle_event(TerminalApp *app, const SDL_Event *event) {
                 menu_close(app);   /* click outside dismisses */
             }
             /* hit == -2: on the frame padding, keep it open */
-        } else if (event->button.button == SDL_BUTTON_LEFT) {
+        } else if (event->button.button == PTX_BUTTON_PRIMARY) {
             if (app->vscrollbar && ptx_scrollbar_hit(app->vscrollbar, mx, my)) {
                 /* GtkRange: press on the slider starts a drag, press on the
                  * trough pages towards the click. */
@@ -124,10 +129,10 @@ static void handle_event(TerminalApp *app, const SDL_Event *event) {
         break;
     }
 
-    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case PTX_EVENT_BUTTON_RELEASE:
         if (app->menu_ignore_up) {
             app->menu_ignore_up = false;   /* release of the opening click */
-        } else if (event->button.button == SDL_BUTTON_LEFT) {
+        } else if (event->button.button == PTX_BUTTON_PRIMARY) {
             if (sb_drag.active) {
                 scrollbar_end_drag(app);
             } else if (app->selecting) {
@@ -137,7 +142,7 @@ static void handle_event(TerminalApp *app, const SDL_Event *event) {
         }
         break;
 
-    case SDL_EVENT_MOUSE_MOTION: {
+    case PTX_EVENT_MOTION_NOTIFY: {
         float mx = event->motion.x, my = event->motion.y;
 
         /* Adwaita's `.hovering` class: widen the slider under the pointer. */
@@ -157,10 +162,11 @@ static void handle_event(TerminalApp *app, const SDL_Event *event) {
                 app_mark_dirty(app);
             }
         } else if (sb_drag.active) {
-            app->vscrollbar->fine_tune = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+            app->vscrollbar->fine_tune =
+                (ptx_input_get_modifier_state() & PTX_MOD_SHIFT) != 0;
             ptx_scrollbar_drag(app->vscrollbar, sb_drag.start_x, sb_drag.start_y,
                                mx, my, sb_drag.start_value);
-        } else if (app->selecting && (event->motion.state & SDL_BUTTON_LMASK)) {
+        } else if (app->selecting && event->motion.button) {
             int row, col;
             mouse_to_cell(app, mx, my, &row, &col);
             app->sel_end_row = row;
@@ -193,40 +199,33 @@ static bool load_font(TerminalApp *app) {
     };
 #endif
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
-        app->font = TTF_OpenFont(candidates[i], FONT_SIZE);
+        PtxError *error = NULL;
+        app->font = ptx_font_new(candidates[i], FONT_SIZE, &error);
         if (app->font) {
-            SDL_Log("Using font: %s", candidates[i]);
+            ptx_message("Using font: %s", candidates[i]);
             return true;
         }
+        ptx_warning("Cannot load %s: %s", candidates[i],
+                    ptx_error_get_message(error));
+        ptx_error_free(error);
     }
-    SDL_Log("Failed to load a monospace font: %s", SDL_GetError());
+    ptx_warning("Failed to load a monospace font");
     return false;
 }
 
 static void shutdown_app(TerminalApp *app) {
-    close(app->pty_master);
-    if (app->read_thread) {
-        SDL_WaitThread(app->read_thread, NULL);
-        app->read_thread = NULL;
-    }
-    kill(app->shell_pid, SIGKILL);
-    /* Non-blocking reap: a shell stuck in an uninterruptible sleep must not
-     * freeze application shutdown. */
-    for (int attempt = 0; attempt < 100; attempt++) {
-        pid_t reaped = waitpid(app->shell_pid, NULL, WNOHANG);
-        if (reaped == app->shell_pid || reaped < 0) break;
-        SDL_Delay(10);
-    }
-
+    terminal_free(app);
     layout_free(app);
     buffer_free(app);
-    vterm_free(app->vterm);    TTF_DestroyRendererTextEngine(app->text_engine);
-    TTF_CloseFont(app->font);
-    TTF_Quit();
-    SDL_DestroyRenderer(app->renderer);
-    SDL_DestroyWindow(app->window);
-    SDL_DestroyMutex(app->vterm_lock);
-    SDL_Quit();
+
+    ptx_font_free(app->font);
+    app->font = NULL;
+
+    ptx_main_context_free(app->main_context);
+    ptx_mutex_free(app->vterm_lock);
+
+    vterm_free(app->vterm);
+    ptx_application_unref(app->application);
 }
 
 int main(int argc, char *argv[]) {
@@ -235,25 +234,45 @@ int main(int argc, char *argv[]) {
     TerminalApp app = { .running = true };
     app.rows = 24;
     app.cols = 80;
+    app.pty_master = -1;
+    app.shell_pid = -1;
     app_mark_dirty(&app);
-    app.vterm_lock = SDL_CreateMutex();
+    app.vterm_lock = ptx_mutex_new();
 
-    SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS);
-    TTF_Init();
+    PtxError *error = NULL;
+    app.application = ptx_application_new("org.ptx.Ptx",
+                                          PTX_APPLICATION_FLAGS_NONE, &error);
+    if (!app.application) {
+        ptx_warning("Cannot create the application: %s",
+                    ptx_error_get_message(error));
+        ptx_error_free(error);
+        ptx_mutex_free(app.vterm_lock);
+        return 1;
+    }
 
-    app.window = SDL_CreateWindow("ptx - Resizable Shell Engine", 720, 400,
-                                  SDL_WINDOW_RESIZABLE);
-    app.renderer = SDL_CreateRenderer(app.window, NULL);
+    PtxWindow window = { "ptx - Resizable Shell Engine", 720, 400 };
+    if (!ptx_application_add_window(app.application, &window, &error)) {
+        ptx_warning("Cannot create the window: %s",
+                    ptx_error_get_message(error));
+        ptx_error_free(error);
+        shutdown_app(&app);
+        return 1;
+    }
 
-    if (!load_font(&app))
-        return -1;
+    if (!load_font(&app)) {
+        shutdown_app(&app);
+        return 1;
+    }
 
-    TTF_GetStringSize(app.font, "M", 1, &app.glyph_w, &app.glyph_h);
+    /* Cell metrics come from the font, as pango_font_get_metrics() supplies
+     * them to a GtkDrawingArea. */
+    PtxLayout *metrics = ptx_text_get_layout("M", 1, app.font);
+    ptx_layout_get_pixel_size(metrics, &app.glyph_w, &app.glyph_h);
+    ptx_layout_free(metrics);
     if (app.glyph_w <= 0) app.glyph_w = (int)(FONT_SIZE / 2);
     if (app.glyph_h <= 0) app.glyph_h = (int)FONT_SIZE;
-    app.text_engine = TTF_CreateRendererTextEngine(app.renderer);
 
-    SDL_StartTextInput(app.window);
+    ptx_application_present(app.application);
 
     app.vterm = vterm_new(app.rows, app.cols);
     /* TERM is xterm-256color, so the application emits UTF-8. Without this
@@ -270,23 +289,22 @@ int main(int argc, char *argv[]) {
     buffer_init(&app);
     layout_init(&app);
 
-    if (!terminal_spawn(&app))
-        return -1;
+    if (!terminal_spawn(&app)) {
+        shutdown_app(&app);
+        return 1;
+    }
 
-    int ww = 720, wh = 400;
-    SDL_GetWindowSize(app.window, &ww, &wh);
-    recompute_layout(&app, ww, wh);
+    recompute_layout(&app, ptx_application_get_width(app.application),
+                     ptx_application_get_height(app.application));
 
-    SDL_Event event;
+    app.main_context = ptx_main_context_new(app.application);
+    ptx_application_set_event_handler(app.application, handle_event, &app);
+
     while (app.running) {
-        while (SDL_PollEvent(&event))
-            handle_event(&app, &event);
+        ptx_main_context_iteration(app.main_context, true, 4);
 
-        if (SDL_GetAtomicInt(&app.dirty)) {
-            SDL_SetAtomicInt(&app.dirty, 0);
+        if (app_take_dirty(&app))
             render_terminal_cells(&app);
-        }
-        SDL_Delay(4);
     }
 
     shutdown_app(&app);

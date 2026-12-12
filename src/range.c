@@ -28,19 +28,22 @@ static double range_page_size(const PtxRange *self) {
 static float axis_long_start(const PtxRange *self) {
     return ptx_orientable_get_orientation(&self->orientable)
                == PTX_ORIENTATION_VERTICAL
-           ? self->allocation.y : self->allocation.x;
+           ? ptx_rect_get_y(&self->allocation)
+           : ptx_rect_get_x(&self->allocation);
 }
 
 static float axis_long_length(const PtxRange *self) {
     return ptx_orientable_get_orientation(&self->orientable)
                == PTX_ORIENTATION_VERTICAL
-           ? self->allocation.h : self->allocation.w;
+           ? ptx_rect_get_height(&self->allocation)
+           : ptx_rect_get_width(&self->allocation);
 }
 
 static float axis_short_start(const PtxRange *self) {
     return ptx_orientable_get_orientation(&self->orientable)
                == PTX_ORIENTATION_VERTICAL
-           ? self->allocation.x : self->allocation.y;
+           ? ptx_rect_get_x(&self->allocation)
+           : ptx_rect_get_y(&self->allocation);
 }
 
 void ptx_range_init(PtxRange *self, PtxAdjustment *adjustment,
@@ -86,7 +89,7 @@ bool ptx_range_get_inverted(PtxRange *self) {
 
 void ptx_range_set_allocation(PtxRange *self, float x, float y,
                               float w, float h) {
-    self->allocation = (PtxRect){ x, y, w, h };
+    self->allocation = PTX_RECT_INIT(x, y, w, h);
 }
 
 void ptx_range_default_move_slider(PtxRange *self, PtxScrollType scroll) {
@@ -186,9 +189,9 @@ bool ptx_range_slider_geometry(PtxRange *self, float spread,
 
     if (trough) {
         if (ptx_orientable_get_orientation(&self->orientable) == PTX_ORIENTATION_VERTICAL)
-            *trough = (PtxRect){ short_start, long_start, spread, long_length };
+            *trough = PTX_RECT_INIT(short_start, long_start, spread, long_length);
         else
-            *trough = (PtxRect){ long_start, short_start, long_length, spread };
+            *trough = PTX_RECT_INIT(long_start, short_start, long_length, spread);
     }
 
     float start = 0.0f, size = 0.0f;
@@ -200,9 +203,9 @@ bool ptx_range_slider_geometry(PtxRange *self, float spread,
 
     if (slider) {
         if (ptx_orientable_get_orientation(&self->orientable) == PTX_ORIENTATION_VERTICAL)
-            *slider = (PtxRect){ short_start, slider_pos, spread, slider_len };
+            *slider = PTX_RECT_INIT(short_start, slider_pos, spread, slider_len);
         else
-            *slider = (PtxRect){ slider_pos, short_start, slider_len, spread };
+            *slider = PTX_RECT_INIT(slider_pos, short_start, slider_len, spread);
     }
     return true;
 }
@@ -214,8 +217,10 @@ bool ptx_range_get_slider_range(PtxRange *self, float *slider_start,
 
     bool vertical = ptx_orientable_get_orientation(&self->orientable)
                     == PTX_ORIENTATION_VERTICAL;
-    *slider_start = vertical ? slider.y : slider.x;
-    *slider_end   = *slider_start + (vertical ? slider.h : slider.w);
+    *slider_start = vertical ? ptx_rect_get_y(&slider) : ptx_rect_get_x(&slider);
+    *slider_end   = *slider_start +
+                    (vertical ? ptx_rect_get_height(&slider)
+                              : ptx_rect_get_width(&slider));
     return true;
 }
 

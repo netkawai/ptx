@@ -6,9 +6,17 @@
 #include <stdint.h>
 #include <sys/types.h>   /* pid_t */
 
-#include <SDL3/SDL.h>
-#include <SDL3_ttf/SDL_ttf.h>
+#include "ptx.h"
+
 #include <vterm.h>
+
+/*
+ * The terminal application's own state.
+ *
+ * Every UI type here is a ptx_* type from the toolkit layer (ptx.h); the
+ * terminal code never names the window-system backend, so the toolkit can be
+ * swapped for GTK4/libadwaita without touching this file.
+ */
 
 typedef struct PtxAdjustment PtxAdjustment;
 typedef struct PtxScrollbar  PtxScrollbar;
@@ -53,23 +61,25 @@ typedef struct {
 } Scrollback;
 
 typedef struct {
-    SDL_Window      *window;
-    SDL_Renderer    *renderer;
-    TTF_Font        *font;
-    TTF_TextEngine  *text_engine;
+    /* Application and its window (GtkApplicationWindow). */
+    PtxApplication  *application;
+    PtxMainContext  *main_context;
+    PtxFont         *font;         /* opaque handle from ptx_font_new() */
+    PtxEventHandler  event_handler;
 
     VTerm           *vterm;
     VTermScreen     *vts;
 
     int              pty_master;
     pid_t            shell_pid;
-    SDL_Thread      *read_thread;
+    PtxThread       *read_thread;
     volatile bool    running;
 
     /* libvterm is not thread-safe: the PTY reader thread and the main/render
      * thread both touch it, so every access is serialised on this lock. */
-    SDL_Mutex       *vterm_lock;
-    SDL_AtomicInt    dirty;
+    PtxMutex        *vterm_lock;
+    /* Set by the PTY reader, consumed by the main loop (g_atomic_int_*). */
+    int              dirty;
 
     Scrollback       sb;
     /* Model for the viewport. `value` is the number of lines scrolled up
@@ -88,7 +98,7 @@ typedef struct {
 
     bool             alt_held;
 
-    /* Context menu. SDL3 has no native menu widget, so this is a small
+    /* Context menu. The toolkit has no menu widget, so this is a small
      * overlay we draw and hit-test ourselves. */
     bool             menu_visible;
     bool             menu_ignore_up;   /* swallow release of the opening click */
@@ -104,7 +114,12 @@ typedef struct {
 
 /* Mark the app dirty so the main loop redraws. Safe to call from any thread. */
 static inline void app_mark_dirty(TerminalApp *app) {
-    SDL_SetAtomicInt(&app->dirty, 1);
+    ptx_atomic_int_set(&app->dirty, 1);
+}
+
+/* Takes the dirty flag, returning whether a redraw is needed. Main thread. */
+static inline bool app_take_dirty(TerminalApp *app) {
+    return ptx_atomic_int_exchange(&app->dirty, 0) != 0;
 }
 
 #endif /* PTX_APP_H */

@@ -38,6 +38,8 @@ add_subdirectory(libvterm)
 # ---- Target -------------------------------------------------------
 add_executable(ptx
   src/main.c
+  src/shim.c
+  src/ptx_draw.c
   src/strutil.c
   src/cell.c
   src/buffer.c
@@ -52,7 +54,6 @@ add_executable(ptx
   src/orientable.c
   src/range.c
   src/scrollbar.c
-  src/sdl_private.c
 )
 
 target_include_directories(ptx PRIVATE src)
@@ -76,7 +77,8 @@ endif()
 install(TARGETS ptx RUNTIME DESTINATION bin)
 
 # ---- Tests --------------------------------------------------------
-# Widget model tests (adjustment / range / scrollbar) need no window.
+# Widget model tests (adjustment / range / scrollbar) need no window: the
+# toolkit scene and text types they touch are inert without an application.
 enable_testing()
 add_executable(test_widgets
   tests/test_widgets.c
@@ -84,18 +86,19 @@ add_executable(test_widgets
   src/orientable.c
   src/range.c
   src/scrollbar.c
-  src/sdl_private.c
+  src/ptx_draw.c
+  src/shim.c
 )
 target_include_directories(test_widgets PRIVATE src)
-target_link_libraries(test_widgets PRIVATE ${PTX_SDL3} m)
+target_link_libraries(test_widgets PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} m)
 if(NOT MSVC)
   target_compile_options(test_widgets PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME widgets COMMAND test_widgets)
 
-add_executable(test_boxdraw tests/test_boxdraw.c src/boxdraw.c)
+add_executable(test_boxdraw tests/test_boxdraw.c src/boxdraw.c src/ptx_draw.c src/shim.c)
 target_include_directories(test_boxdraw PRIVATE src)
-target_link_libraries(test_boxdraw PRIVATE ${PTX_SDL3})
+target_link_libraries(test_boxdraw PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF})
 if(NOT MSVC)
   target_compile_options(test_boxdraw PRIVATE -Wall -Wextra)
 endif()

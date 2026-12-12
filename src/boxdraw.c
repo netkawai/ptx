@@ -1,6 +1,8 @@
 #include "boxdraw.h"
 
-#include <SDL3/SDL_stdinc.h>
+#include "ptx_draw.h"
+
+#include <math.h>
 
 /*
  * Geometry model
@@ -61,10 +63,10 @@ typedef struct {
  * makes hand-positioned box drawing look blurry.
  */
 static void place_spans(float extent, bool dbl, Span *first, Span *second) {
-    float px = SDL_floorf(extent);
+    float px = floorf(extent);
 
     if (!dbl) {
-        float a = SDL_floorf((px - 1.0f) / 2.0f);
+        float a = floorf((px - 1.0f) / 2.0f);
         first->lo = a;
         first->hi = a + 1.0f;
         second->lo = second->hi = 0.0f;
@@ -72,7 +74,7 @@ static void place_spans(float extent, bool dbl, Span *first, Span *second) {
     }
 
     /* Two strands + one gap = 3 px, centred. */
-    float a = SDL_floorf((px - 3.0f) / 2.0f);
+    float a = floorf((px - 3.0f) / 2.0f);
     first->lo = a;
     first->hi = a + 1.0f;
     second->lo = a + 2.0f;
@@ -360,13 +362,12 @@ static void draw_braille(SegList *l, uint32_t cp, float w, float h) {
     }
 }
 
-bool boxdraw_draw(SDL_Renderer *renderer, uint32_t cp,
-                  float x, float y, float w, float h, uint32_t fg) {
+bool boxdraw_draw(PtxScene *scene, uint32_t cp,
+                  float x, float y, float w, float h,
+                  const PtxColor *color) {
     if (!boxdraw_has_codepoint(cp)) return false;
 
-    uint8_t r = (uint8_t)((fg >> 16) & 0xFF);
-    uint8_t g = (uint8_t)((fg >> 8) & 0xFF);
-    uint8_t b = (uint8_t)(fg & 0xFF);
+    PtxColor fill = color ? *color : (PtxColor){ 1.0f, 1.0f, 1.0f, 1.0f };
 
     SegList l = { .count = 0 };
 
@@ -375,16 +376,16 @@ bool boxdraw_draw(SDL_Renderer *renderer, uint32_t cp,
     } else if (cp >= 0x2580 && cp <= 0x259F) {
         if (cp >= 0x2591 && cp <= 0x2593) {
             /* Shades: fill the cell with a checkerboard density. */
-            int step = cp == 0x2591 ? 4 : cp == 0x2592 ? 2 : 2;
+            int step = cp == 0x2591 ? 4 : 2;
             bool invert = (cp == 0x2593);
-            SDL_SetRenderDrawColor(renderer, r, g, b, 255);
             for (int py = 0; py < (int)h; py += step) {
                 for (int px = 0; px < (int)w; px += step) {
                     bool on = ((px / step) + (py / step)) % 2 == 0;
                     if (invert) on = !on;
                     if (!on) continue;
-                    SDL_FRect d = { x + (float)px, y + (float)py, (float)step, (float)step };
-                    SDL_RenderFillRect(renderer, &d);
+                    PtxRect dot = PTX_RECT_INIT(x + (float)px, y + (float)py,
+                                                (float)step, (float)step);
+                    ptx_snapshot_append_color(scene, &fill, &dot);
                 }
             }
             return true;
@@ -414,15 +415,11 @@ bool boxdraw_draw(SDL_Renderer *renderer, uint32_t cp,
 
     if (l.count == 0) return true;   /* nothing to draw (space-like) */
 
-    SDL_SetRenderDrawColor(renderer, r, g, b, 255);
     for (int i = 0; i < l.count; i++) {
-        SDL_FRect rect = {
-            x + l.seg[i].x0, y + l.seg[i].y0,
-            l.seg[i].x1 - l.seg[i].x0, l.seg[i].y1 - l.seg[i].y0
-        };
-        /* Overdraw by half a pixel so anti-aliasing/mosaicing cannot leave a
-         * seam between adjacent cells. */
-        SDL_RenderFillRect(renderer, &rect);
+        PtxRect rect = PTX_RECT_INIT(x + l.seg[i].x0, y + l.seg[i].y0,
+                                     l.seg[i].x1 - l.seg[i].x0,
+                                     l.seg[i].y1 - l.seg[i].y0);
+        ptx_snapshot_append_color(scene, &fill, &rect);
     }
     return true;
 }

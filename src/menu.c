@@ -1,10 +1,12 @@
 #include "menu.h"
+#include "ptx.h"
 #include "selection.h"
 
 #include <string.h>
 
-/* SDL3 provides no menu widget, so the menu is just a rectangle we draw on
- * top of the terminal and hit-test against mouse events. */
+/* The toolkit has no menu widget, so the menu is an overlay drawn into the
+ * frame's scene, and menu_item_rect() is the single source of both the drawn
+ * items and their hit-test. */
 
 enum { MENU_COPY, MENU_PASTE, MENU_ITEM_COUNT };
 
@@ -22,19 +24,23 @@ static int menu_item_height(TerminalApp *app) {
     return app->glyph_h + 10;
 }
 
-static void menu_item_rect(TerminalApp *app, int item, SDL_FRect *r) {
+static PtxRect menu_item_rect(TerminalApp *app, int item) {
     int item_h = menu_item_height(app);
-    r->x = app->menu_x + MENU_PAD;
-    r->y = app->menu_y + MENU_PAD + item * item_h;
-    r->w = (float)(app->menu_w - MENU_PAD * 2);
-    r->h = (float)item_h;
+    return PTX_RECT_INIT(app->menu_x + MENU_PAD,
+                         app->menu_y + MENU_PAD + item * item_h,
+                         app->menu_w - MENU_PAD * 2, item_h);
 }
+
+/* The scene built by the last frame's draw_context_menu(). This is a no-op
+ * marker: the menu state lives on the app, so nothing per-scene is kept. */
 
 void menu_open(TerminalApp *app, float x, float y) {
     int text_w = 0;
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
-        int w = 0, h = 0;
-        TTF_GetStringSize(app->font, menu_labels[i], strlen(menu_labels[i]), &w, &h);
+        PtxLayout *layout = ptx_text_get_layout(menu_labels[i], -1, app->font);
+        int w = 0;
+        ptx_layout_get_pixel_size(layout, &w, NULL);
+        ptx_layout_free(layout);
         if (w > text_w) text_w = w;
     }
 
@@ -64,15 +70,16 @@ void menu_close(TerminalApp *app) {
 
 int menu_hit(TerminalApp *app, float mx, float my) {
     if (!app->menu_visible) return -1;
-    if (mx < app->menu_x || mx >= app->menu_x + app->menu_w ||
-        my < app->menu_y || my >= app->menu_y + app->menu_h)
+    PtxRect frame = PTX_RECT_INIT(app->menu_x, app->menu_y,
+                                  (float)app->menu_w, (float)app->menu_h);
+    if (!ptx_rect_contains_point(&frame, mx, my))
         return -1;
 
+    /* The draw code uses menu_item_rect() too, so the hit shape cannot drift
+     * from what is on screen. A point in the frame but in no item is padding. */
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
-        SDL_FRect r;
-        menu_item_rect(app, i, &r);
-        if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h)
-            return i;
+        PtxRect item = menu_item_rect(app, i);
+        if (ptx_rect_contains_point(&item, mx, my)) return i;
     }
     return -2;
 }
@@ -86,45 +93,45 @@ void menu_activate(TerminalApp *app, int item) {
     }
 }
 
-void draw_context_menu(TerminalApp *app) {
-    if (!app->menu_visible) return;
+void draw_context_menu(TerminalApp *app, PtxScene *scene) {
+    if (!app->menu_visible || !scene) return;
 
-    SDL_Renderer *r = app->renderer;
-    SDL_FRect frame = { app->menu_x, app->menu_y,
-                        (float)app->menu_w, (float)app->menu_h };
+    PtxRect frame = PTX_RECT_INIT(app->menu_x, app->menu_y,
+                                  (float)app->menu_w, (float)app->menu_h);
 
-    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    PtxColor shadow = { 0.0f, 0.0f, 0.0f, 90 / 255.0f };
+    PtxRect shadow_rect = PTX_RECT_INIT(app->menu_x + 3.0f,
+                                        app->menu_y + 3.0f,
+                                        frame.size.width, frame.size.height);
+    ptx_snapshot_append_color(scene, &shadow, &shadow_rect);
 
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 90);
-    SDL_FRect shadow = { app->menu_x + 3.0f, app->menu_y + 3.0f,
-                         frame.w, frame.h };
-    SDL_RenderFillRect(r, &shadow);
+    PtxColor background = { 46 / 255.0f, 46 / 255.0f, 50 / 255.0f, 1.0f };
+    ptx_snapshot_append_color(scene, &background, &frame);
 
-    SDL_SetRenderDrawColor(r, 46, 46, 50, 255);
-    SDL_RenderFillRect(r, &frame);
-
-    SDL_SetRenderDrawColor(r, 90, 90, 96, 255);
-    SDL_RenderRect(r, &frame);
+    PtxColor border = { 90 / 255.0f, 90 / 255.0f, 96 / 255.0f, 1.0f };
+    ptx_snapshot_append_border(scene, &frame, 1.0f, &border);
 
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
-        SDL_FRect item;
-        menu_item_rect(app, i, &item);
+        PtxRect item = menu_item_rect(app, i);
         bool enabled = menu_item_enabled(app, i);
 
         if (i == app->menu_hover && enabled) {
-            SDL_SetRenderDrawColor(r, 70, 110, 170, 255);
-            SDL_RenderFillRect(r, &item);
+            PtxColor hover = { 70 / 255.0f, 110 / 255.0f, 170 / 255.0f, 1.0f };
+            ptx_snapshot_append_color(scene, &hover, &item);
         }
 
         uint8_t c = enabled ? 235 : 120;
-        TTF_Text *t = TTF_CreateText(app->text_engine, app->font,
-                                     menu_labels[i], 0);
-        if (t) {
-            TTF_SetTextColor(t, c, c, enabled ? 235 : 125, 255);
-            float tx = item.x + MENU_ITEM_PADX;
-            float ty = item.y + (item.h - app->glyph_h) / 2.0f;
-            TTF_DrawRendererText(t, tx, ty);
-            TTF_DestroyText(t);
+        PtxColor text_color;
+        ptx_color_from_rgba8(&text_color, c, c, enabled ? 235 : 125, 255);
+
+        PtxLayout *layout = ptx_text_get_layout(menu_labels[i], -1, app->font);
+        if (layout) {
+            float tx = item.origin.x + MENU_ITEM_PADX;
+            float ty = item.origin.y +
+                       (item.size.height - app->glyph_h) / 2.0f;
+            ptx_snapshot_append_colored_text(scene, layout, &text_color,
+                                             tx, ty, NULL, NULL);
+            ptx_layout_free(layout);
         }
     }
 }

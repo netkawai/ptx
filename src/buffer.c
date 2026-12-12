@@ -1,6 +1,7 @@
 #include "buffer.h"
 #include "adwaita.h"
 #include "cell.h"
+#include "ptx.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -187,7 +188,11 @@ bool combined_get_cell(TerminalApp *app, int index, int col, SbCell *out) {
     VTermPos pos = { .row = index - app->sb.len, .col = col };
     VTermScreenCell vc;
     memset(&vc, 0, sizeof(vc));
+    /* The live screen belongs to libvterm, which the PTY reader thread is
+     * writing to: serialise, like every other vterm access. */
+    ptx_mutex_lock(app->vterm_lock);
     vterm_screen_get_cell(app->vts, pos, &vc);
+    ptx_mutex_unlock(app->vterm_lock);
     cell_from_screen(app, out, &vc);
     return true;
 }
