@@ -823,6 +823,53 @@ bool ptx_clipboard_set_content(PtxClipboard *clipboard, const char *text) {
     return SDL_SetClipboardText(text);
 }
 
+/* Map an SDL3 keycode (SDLK_*) onto the abstract, GDK-style PTX_KEY_* the
+ * application switches on.  Returns 0 for keys ptx does not interpret; those
+ * arrive as typed text through PTX_EVENT_TEXT instead. */
+static uint32_t translate_key(SDL_Keycode key) {
+    switch (key) {
+        case SDLK_ESCAPE:    return PTX_KEY_ESCAPE;
+        case SDLK_RETURN:    return PTX_KEY_RETURN;
+        case SDLK_KP_ENTER:  return PTX_KEY_KP_ENTER;
+        case SDLK_BACKSPACE: return PTX_KEY_BACKSPACE;
+        case SDLK_TAB:       return PTX_KEY_TAB;
+        case SDLK_SPACE:     return PTX_KEY_SPACE;
+        case SDLK_UP:        return PTX_KEY_UP;
+        case SDLK_DOWN:      return PTX_KEY_DOWN;
+        case SDLK_LEFT:      return PTX_KEY_LEFT;
+        case SDLK_RIGHT:     return PTX_KEY_RIGHT;
+        case SDLK_HOME:      return PTX_KEY_HOME;
+        case SDLK_END:       return PTX_KEY_END;
+        case SDLK_INSERT:    return PTX_KEY_INSERT;
+        case SDLK_DELETE:    return PTX_KEY_DELETE;
+        case SDLK_PAGEUP:    return PTX_KEY_PAGE_UP;
+        case SDLK_PAGEDOWN:  return PTX_KEY_PAGE_DOWN;
+        case SDLK_F1:        return PTX_KEY_F1;
+        case SDLK_F2:        return PTX_KEY_F2;
+        case SDLK_F3:        return PTX_KEY_F3;
+        case SDLK_F4:        return PTX_KEY_F4;
+        case SDLK_F5:        return PTX_KEY_F5;
+        case SDLK_F6:        return PTX_KEY_F6;
+        case SDLK_F7:        return PTX_KEY_F7;
+        case SDLK_F8:        return PTX_KEY_F8;
+        case SDLK_F9:        return PTX_KEY_F9;
+        case SDLK_F10:       return PTX_KEY_F10;
+        case SDLK_F11:       return PTX_KEY_F11;
+        case SDLK_F12:       return PTX_KEY_F12;
+        case SDLK_AT:            return PTX_KEY_AT;
+        case SDLK_LEFTBRACKET:   return PTX_KEY_LEFT_BRACKET;
+        case SDLK_BACKSLASH:     return PTX_KEY_BACKSLASH;
+        case SDLK_RIGHTBRACKET:  return PTX_KEY_RIGHT_BRACKET;
+        case SDLK_CARET:         return PTX_KEY_CARET;
+        case SDLK_UNDERSCORE:    return PTX_KEY_UNDERSCORE;
+        default: break;
+    }
+    /* Letter keys: SDL keycodes for a..z are the lowercase ASCII values. */
+    if (key >= SDLK_A && key <= SDLK_Z)
+        return PTX_KEY_a + (uint32_t)(key - SDLK_A);
+    return 0;
+}
+
 uint32_t ptx_input_get_modifier_state(void) {
     SDL_Keymod mod = SDL_GetModState();
     uint32_t state = 0;
@@ -1128,7 +1175,7 @@ static void translate_event(const SDL_Event *e, PtxEvent *out) {
     case SDL_EVENT_KEY_UP:
         out->type = e->type == SDL_EVENT_KEY_DOWN ? PTX_EVENT_KEY_PRESS
                                                   : PTX_EVENT_KEY_RELEASE;
-        out->key.key = e->key.key;
+        out->key.key = translate_key(e->key.key);
         out->key.state = mods;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
