@@ -901,6 +901,10 @@ int ptx_atomic_int_exchange(int *value, int new_value) {
     return SDL_SetAtomicInt((SDL_AtomicInt *)value, new_value);
 }
 
+int ptx_atomic_int_add(int *value, int delta) {
+    return SDL_AddAtomicInt((SDL_AtomicInt *)value, delta);
+}
+
 /* ------------------------------------------------------------------ */
 /* GApplication / GtkApplicationWindow                                 */
 /* ------------------------------------------------------------------ */
@@ -1277,4 +1281,64 @@ void ptx_warning(const char *format, ...) {
     vfprintf(stderr, format, ap);
     va_end(ap);
     fputc('\n', stderr);
+}
+
+bool ptx_debug_enabled(const char *category) {
+    static int cached = -1;
+    static char spec[256];
+    if (cached < 0) {
+        const char *env = getenv("PTX_DEBUG");
+        if (env) snprintf(spec, sizeof(spec), "%s", env);
+        cached = (env && *env) ? 1 : 0;
+    }
+    if (!cached) return false;
+    if (!category || spec[0] == '1') return true;
+    /* Match a comma-separated category list, or the "*" wildcard. */
+    size_t len = strlen(category);
+    const char *p = spec;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        const char *start = p;
+        while (*p && *p != ',') p++;
+        size_t n = (size_t)(p - start);
+        while (n && start[n - 1] == ' ') n--;
+        if ((n == 1 && start[0] == '*') ||
+            (n == len && strncmp(start, category, len) == 0))
+            return true;
+    }
+    return false;
+}
+
+void ptx_debug(const char *format, ...) {
+    /* Silent unless PTX_DEBUG is set at all; callers that need per-category
+     * filtering check ptx_debug_enabled("tag") first. */
+    if (!ptx_debug_enabled(NULL)) return;
+    va_list ap;
+    fputs("ptx-debug: ", stderr);
+    va_start(ap, format);
+    vfprintf(stderr, format, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+}
+
+void ptx_debug_bytes(const char *category, const char *direction,
+                     const void *data, size_t size) {
+    if (!ptx_debug_enabled(category)) return;
+    const unsigned char *p = data;
+    char line[3 * 32 + 32];
+    size_t off = 0;
+    fprintf(stderr, "ptx-debug: %s %s %zu bytes\n", category, direction, size);
+    while (off < size) {
+        size_t n = size - off > 32 ? 32 : size - off;
+        size_t w = 0;
+        for (size_t i = 0; i < n; i++) {
+            w += (size_t)sprintf(line + w, "%02x ", p[off + i]);
+            line[w++] = (p[off + i] >= 0x20 && p[off + i] < 0x7f)
+                            ? (char)p[off + i] : '.';
+            line[w++] = ' ';
+        }
+        line[w] = '\0';
+        fprintf(stderr, "             %s\n", line);
+        off += n;
+    }
 }

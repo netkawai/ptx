@@ -83,6 +83,12 @@ typedef struct {
     PtxThread       *read_thread;
     volatile bool    running;
 
+    /* Diagnostics: set by serial_attach(), used to tag debug traces and to
+     * poll traffic without parsing logs. */
+    bool             serial_mode;
+    int              tx_bytes;     /* bytes handed to the device (atomic) */
+    int              rx_bytes;     /* bytes received from the device */
+
     /* libvterm is not thread-safe: the PTY reader thread and the main/render
      * thread both touch it, so every access is serialised on this lock. */
     PtxMutex        *vterm_lock;

@@ -140,6 +140,30 @@ Findings while building it:
 - Guest console markers needed a per-call unique suffix, or stale text in the
   console capture matched early.
 
+## Debug tracing and the "typed chars appear on screen" check
+
+Added a `PTX_DEBUG` trace (GLib `g_debug`-shaped):
+
+- `ptx_debug()`, `ptx_debug_enabled(category)`, `ptx_debug_bytes(tag, dir,
+  data, n)` in `shim.c` / `ptx_core.h`; categories via `PTX_DEBUG=serial,pty`
+  or `1`/`*`. `ptx_debug()` is silent unless `PTX_DEBUG` is set, so per-call
+  `ptx_debug_enabled("serial")` guards keep categories honest.
+- The reader worker (`terminal.c`) hexdumps every `<-` chunk; `terminal_write`
+  hexdumps every `->` chunk; `serial.c` logs open + the termios **requested
+  vs. driver-kept** pair (this is how PTY CS8/no-parity shows up).
+- Atomic traffic counters on `TerminalApp` (`ptx_traffic_tx/_rx`,
+  `ptx_atomic_int_add`) so tests assert bytes moved without parsing logs.
+
+End-to-end answer to "type characters, see them on the ptx screen":
+`scripts/vm/uart-echo.py` runs a guest loopback on `/dev/ttyS1`, and
+`tests/test_uart_echo.c` (built, not a ctest) builds the same session as
+`ptx --serial`, writes text, and asserts the characters reached the **vterm
+screen cells**. Verified with `Hello ptx`, `ABC123`, `ls -la /tmp`, and with
+the guest UART in **7E1** - all print `OK: "..." reached the ptx screen`.
+Earlier ad-hoc `dd` round-trip failures are explained: the guest needs a
+detached loop (busybox `dd` on a tty blocks on open until carrier), which the
+loop script now provides.
+
 ## Still open
 
 - `[ptx]` `cols`/`rows` only affect the initial VTerm allocation; the window

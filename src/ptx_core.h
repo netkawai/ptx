@@ -22,6 +22,7 @@
 #include "ptx_types.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 
 /** PtxEvent: a flattened event (GdkEvent); see ptx_types.h. */
 typedef struct PtxEvent PtxEvent;
@@ -398,5 +399,46 @@ void ptx_message(const char *format, ...);
  * Equivalent of: g_warning()
  */
 void ptx_warning(const char *format, ...);
+
+/**
+ * ptx_debug:
+ * @format: printf-style format
+ * @...: arguments
+ *
+ * Logs a debug message, but only when the @PTX_DEBUG environment variable is
+ * set (any non-empty value, or a comma-separated category list such as
+ * `ptx_debug_enabled("serial")`). Off by default so normal runs stay quiet.
+ *
+ * Equivalent of: g_debug()
+ */
+void ptx_debug(const char *format, ...);
+
+/**
+ * ptx_debug_enabled:
+ * @category: (nullable): a short tag such as "serial" or "pty"
+ *
+ * Whether @PTX_DEBUG enables @category. An empty/unset @PTX_DEBUG disables
+ * everything; `PTX_DEBUG=1` enables all categories; `PTX_DEBUG=serial,pty`
+ * enables just those two.
+ *
+ * Returns: %TRUE if logging for @category is on
+ */
+bool ptx_debug_enabled(const char *category);
+
+/**
+ * ptx_debug_bytes:
+ * @category: a tag for ptx_debug_enabled()
+ * @direction: "->" or "<-" to say which way the bytes went
+ * @data: the bytes
+ * @size: how many
+ *
+ * Logs a length-prefixed, printable-escaped hexdump of a buffer when
+ * @category is enabled. This is the trace used to see exactly what crosses a
+ * PTY/UART.
+ *
+ * ptx extension: GLib has no direct g_debug() equivalent for buffers.
+ */
+void ptx_debug_bytes(const char *category, const char *direction,
+                     const void *data, size_t size);
 
 #endif /* PTX_PTX_CORE_H */

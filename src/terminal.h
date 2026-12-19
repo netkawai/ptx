@@ -13,6 +13,12 @@ PtxThread *terminal_start_reader(TerminalApp *app);
 /* Write bytes to the child, handling partial writes and EAGAIN. */
 void terminal_write(TerminalApp *app, const char *buf, size_t len);
 
+/* Traffic counters (atomic, safe from any thread). */
+void ptx_debug_count_rx(TerminalApp *app, size_t n);
+void ptx_debug_count_tx(TerminalApp *app, size_t n);
+int  ptx_traffic_rx(TerminalApp *app);
+int  ptx_traffic_tx(TerminalApp *app);
+
 /* Kill and reap the shell, stop the reader thread and close the pty. */
 void terminal_free(TerminalApp *app);
 

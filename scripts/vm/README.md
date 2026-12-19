@@ -90,6 +90,52 @@ proves only that `serial8250` keeps the framing.
 Note `/dev/ttyS1` is `crw--w---- root:root`; the console login is root, no
 password.
 
+### End-to-end "type here, see it in ptx" test
+
+`uart-framing.py` proves the guest *keeps* the framing. To prove characters
+typed on the host actually **appear on the ptx screen**, use an echo loop and
+`tests/test_uart_echo`:
+
+```sh
+scripts/vm/run.sh --detach --no-console-log
+sleep 15
+scripts/vm/uart-echo.py start --baud 9600 --framing "cs7 parenb -parodd -crtscts"
+PTX_DEBUG=serial tests/test_uart_echo build/vm/com2.pty "Hello ptx"
+scripts/vm/uart-echo.py stop
+scripts/vm/run.sh --stop
+```
+
+`uart-echo.py` starts a guest loopback (`dd` reads ttyS1, writes it straight
+back). `test_uart_echo` builds the session exactly as `ptx --serial` does
+(`serial_attach` + reader thread + libvterm screen), writes the text, and
+**asserts the characters are in the vterm screen cells**:
+
+```
+ptx-debug: serial -> 9 bytes   48 H 65 e ...
+ptx-debug: serial <- 9 bytes   48 H 65 e ...
+screen row 0: "Hello ptx"
+traffic: tx=9 rx=9 bytes
+OK: "Hello ptx" reached the ptx screen
+```
+
+### Debug tracing
+
+Set `PTX_DEBUG` to trace the PTY/UART path:
+
+| Value | Effect |
+| --- | --- |
+| unset / empty | silent |
+| `1` or `*` | all categories |
+| `serial` | `serial.c` open/termios + every byte on a `--serial` session |
+| `pty` | every byte on the shell (forkpty) session |
+| `serial,pty` | both |
+
+Every message is prefixed `ptx-debug:`. `ptx_debug_bytes()` hexdumps each
+chunk as it crosses the port, and `ptx_traffic_tx()`/`_rx()` expose byte
+counters for tests. The termios line shows **both** what was requested and
+what the driver kept, which is how a PTY's forced CS8/no-parity is visible at
+a glance.
+
 ## Bridging / two-host-only ends
 
 `scripts/vm/bridge.sh` cross-links `com2` with a second PTY

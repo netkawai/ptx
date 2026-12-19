@@ -114,7 +114,32 @@ static bool configure_termios(int fd, const PtxSerialConfig *cfg,
     if (tcsetattr(fd, TCSANOW, &tio) != 0) {
         if (error && !*error)
             *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, strerror(errno));
+        if (ptx_debug_enabled("serial"))
+            ptx_debug("serial: tcsetattr failed: %s", strerror(errno));
         return false;
+    }
+
+    if (ptx_debug_enabled("serial")) {
+        /* Log the terms we asked for *and* what the driver kept, which is the
+         * one thing a PTY silently alters. */
+        struct termios got;
+        speed_t want = baud_to_speed(cfg->baud);
+        if (tcgetattr(fd, &got) == 0) {
+            ptx_debug("serial: configured fd=%d baud=%u cs=%d %s%s flow=%s "
+                      "-> driver kept baud=%u cs=%d %s%s flow=%s",
+                      fd, (unsigned)cfg->baud,
+                      data_bits, cfg->parity ? "parity " : "no-parity ",
+                      cfg->stop_bits == 2 ? "2stop" : "1stop",
+                      cfg->hardware_flow ? "rtscts" : "none",
+                      (unsigned)cfgetispeed(&got),
+                      (got.c_cflag & CSIZE) == CS7 ? 7 :
+                      (got.c_cflag & CSIZE) == CS5 ? 5 :
+                      (got.c_cflag & CSIZE) == CS6 ? 6 : 8,
+                      (got.c_cflag & PARENB) ? "parity " : "no-parity ",
+                      (got.c_cflag & CSTOPB) ? "2stop" : "1stop",
+                      (got.c_cflag & CRTSCTS) ? "rtscts" : "none");
+            (void)want;
+        }
     }
     return true;
 }
@@ -167,7 +192,13 @@ bool serial_attach(TerminalApp *app, const char *path,
     /* ptx_io_open() is the toolkit's open: it sets O_NOCTTY and O_CLOEXEC so
      * opening a UART never steals the controlling terminal. */
     int fd = ptx_io_open(path, error);
-    if (fd < 0) return false;
+    if (fd < 0) {
+        if (ptx_debug_enabled("serial"))
+            ptx_debug("serial: open %s failed", path);
+        return false;
+    }
+    if (ptx_debug_enabled("serial"))
+        ptx_debug("serial: attached %s (fd=%d)", path, fd);
 
     if (!configure_termios(fd, cfg, error)) {
         ptx_io_close(fd);
@@ -179,8 +210,9 @@ bool serial_attach(TerminalApp *app, const char *path,
     free(g_serial_path);
     g_serial_path = strdup(path);
 
-    app->pty_master = fd;
-    app->shell_pid  = -1;           /* no child to kill on teardown */
+    app->pty_master  = fd;
+    app->shell_pid   = -1;          /* no child to kill on teardown */
+    app->serial_mode = true;        /* tags debug traces as "serial" */
 
     app->read_thread = terminal_start_reader(app);
     if (!app->read_thread) {

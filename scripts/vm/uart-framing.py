@@ -165,19 +165,25 @@ class Console:
 
 
 def login(con):
-    """Get to a root shell. The guest may already be logged in (the prompt is
-    `localhost:~#`), or sitting at a login prompt after a fresh boot."""
+    """Get to a root shell. Accepts an already-running root shell or a fresh
+    login prompt; reports what it saw so failures are diagnosable."""
     seen = b""
-    for _ in range(40):
+    def send_root():
+        con.write(b"\r"); time.sleep(0.3)
+        con.write(b"root\r"); time.sleep(1.0)
+    for attempt in range(6):
         con.write(b"\r")
-        seen += con.read(0.6)
-        tail = seen[-200:]
-        if b":~#" in tail or b":/#" in tail or b"root@localhost" in tail:
+        seen += con.read(1.0)
+        text = seen.replace(b"\r", b"")
+        if b":~#" in text or b":/#" in text or b"# " in text.split(b"\n")[-1]:
             return
-        if b"login:" in tail:
-            con.write(b"root\r")
+        if b"login:" in text:
+            send_root()
             seen += con.read(1.0)
-    sys.exit(f"could not reach a root shell on the console; tail: {seen[-200:]!r}"),
+            text = seen.replace(b"\r", b"")
+            if b":~#" in text or b"# " in text.split(b"\n")[-1]:
+                return
+    sys.exit(f"could not reach a root shell; tail: {seen[-160:]!r}")
 def guest_readback(con, stty_args):
     """Set framing on ttyS1 and return its `stty -a` line (stdin from /dev/null
     avoids the "Not a tty" warning on the console side)."""

@@ -346,4 +346,17 @@ int ptx_atomic_int_get(const int *value);
  */
 int ptx_atomic_int_exchange(int *value, int new_value);
 
+/**
+ * ptx_atomic_int_add:
+ * @value: the integer
+ * @delta: the amount to add (may be negative)
+ *
+ * Adds @delta atomically.
+ *
+ * Returns: the value before the addition
+ *
+ * Equivalent of: g_atomic_int_add()
+ */
+int ptx_atomic_int_add(int *value, int delta);
+
 #endif /* PTX_IO_H */

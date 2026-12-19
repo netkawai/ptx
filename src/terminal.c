@@ -96,6 +96,12 @@ static int pty_read_worker(void *data) {
         size_t size = 0;
         const char *data_bytes = ptx_bytes_get_data(bytes, &size);
 
+        /* PTX_DEBUG=pty|serial traces exactly what the device delivered,
+         * before libvterm decodes it. */
+        ptx_debug_bytes(app->serial_mode ? "serial" : "pty", "<-",
+                        data_bytes, size);
+        ptx_debug_count_rx(app, size);
+
         ptx_mutex_lock(app->vterm_lock);
         vterm_input_write(app->vterm, data_bytes, size);
         ptx_mutex_unlock(app->vterm_lock);
@@ -154,7 +160,25 @@ bool terminal_spawn(TerminalApp *app) {
     return terminal_start_reader(app) != NULL;
 }
 
+void ptx_debug_count_rx(TerminalApp *app, size_t n) {
+    if (app) ptx_atomic_int_add(&app->rx_bytes, (int)n);
+}
+
+void ptx_debug_count_tx(TerminalApp *app, size_t n) {
+    if (app) ptx_atomic_int_add(&app->tx_bytes, (int)n);
+}
+
+int ptx_traffic_rx(TerminalApp *app) {
+    return app ? ptx_atomic_int_get(&app->rx_bytes) : 0;
+}
+
+int ptx_traffic_tx(TerminalApp *app) {
+    return app ? ptx_atomic_int_get(&app->tx_bytes) : 0;
+}
+
 void terminal_write(TerminalApp *app, const char *buf, size_t len) {
+    ptx_debug_bytes(app->serial_mode ? "serial" : "pty", "->", buf, len);
+    ptx_debug_count_tx(app, len);
     ptx_io_write_all(app->pty_master, buf, len);
 }
 

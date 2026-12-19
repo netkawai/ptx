@@ -151,6 +151,27 @@ if(NOT MSVC)
 endif()
 add_test(NAME serial COMMAND test_serial)
 
+# End-to-end UART echo (not part of ctest: needs the QEMU guest). Builds the
+# same session as ptx --serial and checks typed text reaches the screen.
+add_executable(test_uart_echo
+  tests/test_uart_echo.c
+  src/serial.c
+  src/terminal.c
+  src/buffer.c
+  src/cell.c
+  src/adjustment.c
+  src/orientable.c
+  src/range.c
+  src/ptx_draw.c
+  src/shim.c
+)
+target_include_directories(test_uart_echo PRIVATE src)
+target_link_libraries(test_uart_echo PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  vterm Threads::Threads m)
+if(NOT MSVC)
+  target_compile_options(test_uart_echo PRIVATE -Wall -Wextra)
+endif()
+
 # git-config-format reader: grammar, errors, and the typed [ptx]/[serial]
 # keys. Needs no window.
 add_executable(test_config tests/test_config.c src/config.c src/serial.c
