@@ -44,6 +44,7 @@ add_executable(ptx
   src/cell.c
   src/buffer.c
   src/terminal.c
+  src/scp.c
   src/serial.c
   src/config.c
   src/selection.c
@@ -132,6 +133,7 @@ add_executable(test_serial
   src/serial.c
   src/config.c
   src/terminal.c
+  src/scp.c
   src/buffer.c
   src/cell.c
   src/adjustment.c
@@ -157,6 +159,7 @@ add_executable(test_uart_echo
   tests/test_uart_echo.c
   src/serial.c
   src/terminal.c
+  src/scp.c
   src/buffer.c
   src/cell.c
   src/adjustment.c
@@ -175,7 +178,7 @@ endif()
 # git-config-format reader: grammar, errors, and the typed [ptx]/[serial]
 # keys. Needs no window.
 add_executable(test_config tests/test_config.c src/config.c src/serial.c
-  src/terminal.c src/buffer.c src/cell.c src/adjustment.c src/orientable.c
+  src/terminal.c src/scp.c src/buffer.c src/cell.c src/adjustment.c src/orientable.c
   src/range.c src/ptx_draw.c src/shim.c)
 target_include_directories(test_config PRIVATE src)
 target_link_libraries(test_config PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} vterm)
@@ -196,6 +199,66 @@ file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/test_config.ini CONTENT
     hardware-flow = hardware
 ")
 add_test(NAME config COMMAND test_config ${CMAKE_CURRENT_BINARY_DIR}/test_config.ini)
+
+# Cursor-visibility (DECTCEM) and bare "CSI s" (SCP) regressions: a real PTY
+# pair feeds the reader thread, so the stream rewrite and the movecursor
+# callback are exercised the way ptx runs them. Needs no window.
+add_executable(test_cursor
+  tests/test_cursor.c
+  src/terminal.c
+  src/scp.c
+  src/serial.c
+  src/buffer.c
+  src/cell.c
+  src/adjustment.c
+  src/orientable.c
+  src/range.c
+  src/ptx_draw.c
+  src/shim.c
+)
+target_include_directories(test_cursor PRIVATE src)
+target_link_libraries(test_cursor PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  vterm Threads::Threads m)
+if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "BSD")
+  target_link_libraries(test_cursor PRIVATE util)
+endif()
+if(NOT MSVC)
+  target_compile_options(test_cursor PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME cursor COMMAND test_cursor)
+
+# Cursor blink: the phase must be clock-derived and drawing a frame must not be
+# what re-arms the blink (the "cursor disappears while idle" deadlock). Renders
+# the real render_terminal_cells() on a hidden window; needs no display.
+add_executable(test_blink
+  tests/test_blink.c
+  src/render.c
+  src/terminal.c
+  src/scp.c
+  src/serial.c
+  src/buffer.c
+  src/cell.c
+  src/selection.c
+  src/menu.c
+  src/strutil.c
+  src/boxdraw.c
+  src/adjustment.c
+  src/orientable.c
+  src/range.c
+  src/scrollbar.c
+  src/ptx_draw.c
+  src/shim.c
+)
+target_include_directories(test_blink PRIVATE src)
+target_link_libraries(test_blink PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  vterm Threads::Threads m)
+if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "BSD")
+  target_link_libraries(test_blink PRIVATE util)
+endif()
+if(NOT MSVC)
+  target_compile_options(test_blink PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME blink COMMAND test_blink)
 
 # Terminal-engine tests: UTF-8/box-glyph decoding through the vendored
 # libvterm. Needs no window; this is the "stray b" regression test.

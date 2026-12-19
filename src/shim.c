@@ -931,6 +931,12 @@ struct PtxApplication {
     PtxScene       *frame;
     int             width, height;
 
+    /* Whether ptx_renderer_end() presents the frame or holds it back. Used by
+     * synchronized output (?2026): the frame is still drawn into the back
+     * buffer, but not shown until presentation resumes. */
+    bool            present_paused;
+    bool            present_pending;   /* a held frame is waiting */
+
     PtxEventHandler event_handler;
     void           *event_user_data;
 
@@ -1112,7 +1118,20 @@ void ptx_renderer_clear(PtxApplication *self, const PtxColor *color) {
 void ptx_renderer_end(PtxApplication *self) {
     if (!self || !self->renderer) return;
     if (self->frame) draw_scene(self->renderer, self->engine, self->frame);
+    if (self->present_paused) {
+        self->present_pending = true;   /* held until presentation resumes */
+        return;
+    }
     SDL_RenderPresent(self->renderer);
+}
+
+void ptx_application_set_presentation_paused(PtxApplication *self, bool paused) {
+    if (!self || self->present_paused == paused) return;
+    self->present_paused = paused;
+    if (!paused && self->present_pending && self->renderer) {
+        self->present_pending = false;
+        SDL_RenderPresent(self->renderer);
+    }
 }
 
 PtxScene *ptx_renderer_new_cpu_target(PtxApplication *self,

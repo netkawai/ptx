@@ -340,6 +340,21 @@ void ptx_renderer_clear(PtxApplication *self, const PtxColor *color);
 void ptx_renderer_end(PtxApplication *self);
 
 /**
+ * ptx_application_set_presentation_paused:
+ * @self: a `PtxApplication`
+ * @paused: %TRUE to hold the next frame, %FALSE to show it
+ *
+ * While paused, ptx_renderer_end() still draws the frame into the back buffer
+ * but does not present it; resuming presents the most recent held frame. This
+ * is how ptx honours terminal synchronized output (?2026): the terminal state
+ * keeps advancing, only the visible update is batched.
+ *
+ * Equivalent of: a frame clock that skips `GdkFrameClock::update` /
+ * `gsk_renderer_render()` while a batch is open; ptx extension
+ */
+void ptx_application_set_presentation_paused(PtxApplication *self, bool paused);
+
+/**
  * ptx_renderer_new_cpu_target:
  * @self: a `PtxApplication`
  * @width: surface width

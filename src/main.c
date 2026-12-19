@@ -376,6 +376,19 @@ static void shutdown_app(TerminalApp *app) {
     }
 }
 
+/* 500 ms source: request a redraw so the cursor keeps blinking even when the
+ * program is idle. Without this, the blink only advanced when some other event
+ * (output, input) happened to redraw, so an idle cursor froze (and, if it
+ * froze in the "off" phase, looked permanently missing). */
+static bool blink_tick(void *user_data) {
+    TerminalApp *app = user_data;
+    /* Nothing to blink while scrolled into history, or while the program has
+     * hidden the cursor (full-screen TUIs). */
+    if (ptx_atomic_int_get(&app->cursor_visible) && viewport_offset(app) == 0)
+        app_mark_dirty(app);
+    return true;   /* keep ticking */
+}
+
 int main(int argc, char *argv[]) {
     CliOptions opts;
     int parsed = parse_args(argc, argv, &opts);
@@ -414,6 +427,9 @@ int main(int argc, char *argv[]) {
     }
 
     TerminalApp app = { .running = true };
+    /* DECTCEM starts visible; the reader's callbacks update it from the
+     * application's ESC[?25h / ESC[?25l. */
+    app.cursor_visible = 1;
     app.rows = config.rows > 0 ? config.rows : 24;
     app.cols = config.cols > 0 ? config.cols : 80;
     app.scrollback_limit = config.scrollback;
@@ -510,8 +526,23 @@ int main(int argc, char *argv[]) {
     app.main_context = ptx_main_context_new(app.application);
     ptx_application_set_event_handler(app.application, handle_event, &app);
 
+    /* Drive the cursor blink from a timer, not from within a render. */
+    ptx_main_context_timeout_add(app.main_context, 500, blink_tick, &app);
+
     while (app.running) {
         ptx_main_context_iteration(app.main_context, true, 4);
+
+        /* Synchronized output (?2026): the reader sets sync_active while a
+         * program batches a frame. Hold presentation until it clears or the
+         * safety timeout passes, so the screen updates in one piece. The
+         * terminal state is still parsed and rendered meanwhile; only the
+         * present is deferred (see ptx_application_set_presentation_paused). */
+        bool pause = ptx_atomic_int_get(&app.sync_active) != 0;
+        if (pause && ptx_get_monotonic_time() > app.sync_deadline_us) {
+            ptx_atomic_int_set(&app.sync_active, 0);   /* timeout: show anyway */
+            pause = false;
+        }
+        ptx_application_set_presentation_paused(app.application, pause);
 
         if (app_take_dirty(&app))
             render_terminal_cells(&app);

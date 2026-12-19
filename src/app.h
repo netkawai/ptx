@@ -26,6 +26,11 @@ typedef struct PtxScrollbar  PtxScrollbar;
 #define SCROLLBAR_W    12        /* reserved gutter on the right edge */
 #define MAX_SCROLLBACK 5000      /* default history depth ([ptx] scrollback) */
 
+/* Synchronized output (?2026): if a program sets it and never clears it, the
+ * display would freeze. Present anyway after this long, as other terminals do
+ * (Contour/foot/WezTerm use about 1 s). */
+#define SYNC_TIMEOUT_US 1000000
+
 /* How pasted text is normalised before it reaches the terminal. Mirrors
  * PtxPasteNewline in config.h (kept here so app.h needs no config include). */
 typedef enum {
@@ -113,6 +118,19 @@ typedef struct {
     int              sel_end_row,   sel_end_col;
 
     bool             alt_held;
+
+    /* Cursor visibility (DECTCEM, ESC[?25h / ESC[?25l). The PTY reader's
+     * libvterm callbacks (settermprop, movecursor) mirror it here; the renderer
+     * reads it to decide whether to draw a cursor at all. Atomically accessed
+     * because it crosses the reader/render threads. */
+    int              cursor_visible;
+
+    /* Synchronized output (?2026). "sync_active" is set while the program is
+     * batching a frame; the main loop defers presenting until it clears (or
+     * "sync_deadline_us" passes). Written by the reader, read by the main
+     * loop, so these are atomic. See docs/escape-sequences.md §4. */
+    int              sync_active;
+    int64_t          sync_deadline_us;
 
     /* Context menu. The toolkit has no menu widget, so this is a small
      * overlay we draw and hit-test ourselves. */

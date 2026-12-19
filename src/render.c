@@ -13,8 +13,37 @@ static const PtxColor BACKGROUND = { 30 / 255.0f, 30 / 255.0f,
 static const PtxColor DEFAULT_FG = { 240 / 255.0f, 240 / 255.0f,
                                      240 / 255.0f, 1.0f };
 
+/* Cursor blink period. Blinking is the default for a visible cursor; it is not
+ * gated on DECSCUSR or ?12 (neither opencode nor nvim sends them), so this is
+ * the behaviour mainstream terminals have. Only DECTCEM can suppress the
+ * cursor, and then the whole cursor is hidden rather than held steady.
+ *
+ * The phase is derived from the clock, but a redraw is requested by a timer
+ * source (see blink_tick() in main.c), not by this function: rendering must
+ * never be the thing that schedules the next blink, or an idle terminal never
+ * redraws and the cursor freezes. */
+#define CURSOR_BLINK_HALF_US 500000ULL   /* 500 ms on, 500 ms off */
+
+/* Whether the cursor is in its "on" blink phase right now. */
+bool cursor_blink_on(void) {
+    return (ptx_get_monotonic_time() / CURSOR_BLINK_HALF_US) % 2 == 0;
+}
+
+/*
+ * Draw the text cursor as a translucent box over the cursor cell.
+ *
+ * Three conditions gate it, each from a different layer:
+ *   - the viewport must be at the live screen (no cursor in scrollback);
+ *   - the blink phase must be "on" (ptx's own blink timer);
+ *   - the application must want a cursor at all (DECTCEM). The flag is
+ *     mirrored by the PTY reader's callbacks; a full-screen TUI hides the
+ *     cursor across its repaint, and ptx must not blink one back in.
+ */
 static void draw_cursor(TerminalApp *app, PtxScene *scene, bool blink_on) {
-    if (viewport_offset(app) != 0 || !blink_on) return;
+    if (!ptx_atomic_int_get(&app->cursor_visible))
+        return;
+    if (viewport_offset(app) != 0 || !blink_on)
+        return;
 
     VTermPos cur;
     ptx_mutex_lock(app->vterm_lock);
@@ -115,13 +144,7 @@ void render_terminal_cells(TerminalApp *app) {
     if (app->vscrollbar)
         ptx_scrollbar_render(app->vscrollbar, scene);
 
-    static bool blink_state = true;
-    bool blink_on = (ptx_get_monotonic_time() / 500000) % 2 == 0;
-    if (blink_on != blink_state) {
-        blink_state = blink_on;
-        app_mark_dirty(app);
-    }
-    draw_cursor(app, scene, blink_on);
+    draw_cursor(app, scene, cursor_blink_on());
 
     draw_context_menu(app, scene);
 
