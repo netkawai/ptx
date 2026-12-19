@@ -37,9 +37,17 @@ in a few seconds.
 
 ## Verified behaviour of the ISO boot
 
-With the virt kernel and `console=ttyS0`, the Alpine init ends up showing its
-login prompt on **`/dev/ttyS1`** (COM2) as well — confirmed by capturing it
-through `build/vm/com2.pty`. So the ISO boot alone is enough:
+The console is pinned to **`/dev/ttyS0`** (COM1). The kernel line carries
+`noautodetect_serial`, which stops Alpine's init from spawning a getty on
+every serial port it detects — without it, a login shell lands on `ttyS1`
+(COM2), the very port under test. With that flag, `ttyS1` is free.
+
+Confirmed in the guest: `serial8250` honours framing that a PTY refuses.
+`stty -F /dev/ttyS1 115200 cs7 parenb -parodd -crtscts` sticks and reads back
+as `cs7 parenb -parodd -crtscts`, so **7E1 is genuinely testable here**, and
+`ttyS1` also accepts `crtscts` and 2 Mbps.
+
+Basic smoke test:
 
 ```sh
 scripts/vm/run.sh --detach
@@ -53,8 +61,22 @@ in the guest. `minicom -D build/vm/com2.pty -8` gives the same thing
 interactively; quit with `Ctrl-A X`.
 
 An installed disk (`build/vm/alpine.qcow2`, `run.sh --install` once) is only
-needed if you want the guest to have the driver for the other UART, or to
-persist guest state.
+needed to persist guest state.
+
+### Framing/baud verification (7E1, 2 Mbps, RTS/CTS)
+
+A PTY pins the byte size to 8 and drops parity **in the kernel**
+(`pty_set_termios` forces `CS8|CREAD`), so a PTY cannot prove 7E1. The guest
+UART can. From the COM1 console:
+
+```sh
+stty -F /dev/ttyS1 115200 cs7 parenb -parodd -crtscts   # 7E1, no flow
+stty -F /dev/ttyS1 2000000 cs8 -parenb crtscts          # 2 Mbps, RTS/CTS
+stty -F /dev/ttyS1 -a </dev/null                        # read back
+```
+
+Note `/dev/ttyS1` is `crw--w---- root:root`; run as root in the guest (login
+on COM1 is root, no password).
 
 ## Bridging / two-host-only ends
 

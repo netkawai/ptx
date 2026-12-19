@@ -88,6 +88,34 @@ All six ctest suites pass, including under `LD_PRELOAD=libasan.so`.
 - `tests/test_serial.c`, `tests/test_config.c`, `CMakeLists.txt`
 - `docs/config.md`
 
+## Guest UART framing (2026-12-19, follow-up)
+
+A PTY cannot validate framing: `drivers/tty/pty.c:pty_set_termios()` forces
+`c_cflag &= ~(CSIZE|PARENB); c_cflag |= CS8|CREAD`, confirmed on this host
+(`stty cs7 parenb` on a socat PTY reports "unable to perform all requested
+operations" and stays `cs8 -parenb`). The guest's `serial8250`
+(`/dev/ttyS1`) shares the termios normalisation but honours it for real:
+
+- `ptx --serial-info` is unaffected by this (it reports what the driver kept).
+- Verified in the guest: `stty -F /dev/ttyS1 115200 cs7 parenb -parodd -crtscts`
+  → read back `cs7 parenb -parodd -crtscts`; 8N1+crtscts and 7O1 likewise;
+  2 Mbps accepted.
+
+Two `run.sh` bugs were found while doing this:
+
+1. **ttyS1 had a login getty.** Alpine init's `detect_serial_consoles()`
+   (reads `/proc/tty/driver/serial`) spawns a getty on every serial port with
+   active CTS/DSR, so the guest login landed on the port under test. Fixed
+   with `noautodetect_serial` on the kernel command line (ISO and disk boots).
+   The console now correctly reports `(/dev/ttyS0)`.
+2. **`--detach` console log froze** after the first read: the drainer thread
+   ended on an empty `os.read`, which a PTY can return transiently. It now
+   keeps reading on empty results.
+
+Both scripts and README updated; the UART matrix stays covered by
+`tests/test_serial.c` on the host PTY (baud/CRTSCTS/stop bits) with
+data-bits/parity asserted where the driver keeps them.
+
 ## Still open
 
 - `[ptx]` `cols`/`rows` only affect the initial VTerm allocation; the window

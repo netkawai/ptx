@@ -12,8 +12,13 @@
 # `--install` / `--disk` combine with `--detach` and `--stop`.
 #
 # Serial ports:
-#   build/vm/com1.pty -> guest /dev/ttyS0 (console; only in foreground mode)
-#   build/vm/com2.pty -> guest /dev/ttyS1 (the port under test)
+#   build/vm/com1.pty -> guest /dev/ttyS0 (console; only in --detach mode)
+#   build/vm/com2.pty -> guest /dev/ttyS1 (the port under test, no getty)
+#
+# The console lives exclusively on COM1. Alpine's init would otherwise spawn a
+# getty on every serial port it can poke (detect_serial_consoles reads
+# /proc/tty/driver/serial), which would put a login shell on ttyS1 - the very
+# port under test. `noautodetect_serial` keeps ttyS1 free for the UART tests.
 #
 # CPU/qemu options come from env vars: QEMU_MEM (default 1G), QEMU_SMP (2),
 # QEMU_CPU (host), QEMU_EXTRA (extra args).
@@ -37,7 +42,7 @@ for arg in "$@"; do
         --disk) MODE=disk ;;
         --detach) DETACH=1 ;;
         --stop) STOP=1 ;;
-        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
@@ -80,18 +85,21 @@ args=(
     -no-reboot
     -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22"
     -device virtio-net-pci,netdev=net0
+    # COM1: the console, always on its own UART.
+    -chardev "pty,id=com1,path=$VM_DIR/com1.pty"
+    -device isa-serial,chardev=com1
     # COM2: the port under test, exposed as a host PTY symlink.
     -chardev "pty,id=com2,path=$VM_DIR/com2.pty"
     -device isa-serial,chardev=com2
 )
 
-# COM1 (console): stdin/stdout when attached to a terminal, otherwise a PTY
-# that `--detach` drains into console.log.
-if [[ "$DETACH" -eq 1 ]]; then
-    args+=("-chardev" "pty,id=console,path=$VM_DIR/com1.pty" "-device" "isa-serial,chardev=console")
-else
-    args+=("-chardev" "stdio,id=console,mux=on,signal=off")
-fi
+# QEMU would add an implicit serial device; both UARTs above are explicit.
+args+=(-serial none)
+
+# The console always lives on ttyS0, so the tests never share a port with a
+# login shell. Only the ISO/disk rootfs run Alpine's init (and its console
+# auto-detection), hence the noautodetect_serial flag there.
+kernel_append_extra="noautodetect_serial"
 
 case "$MODE" in
     iso)
@@ -100,8 +108,11 @@ case "$MODE" in
             args+=(
                 -kernel "$BOOT/kernel-vmlinuz-virt"
                 -initrd "$BOOT/kernel-initramfs-virt"
-                -append "console=ttyS0"
+                -append "console=ttyS0 $kernel_append_extra"
             )
+        else
+            echo "note: $BOOT/kernel-* missing; booting the ISO loader without" >&2
+            echo "      noautodetect_serial (re-run setup.sh with xorriso)" >&2
         fi
         args+=(-drive "file=$VIRT_ISO,format=raw,if=virtio,readonly=on")
         ;;
@@ -118,7 +129,7 @@ case "$MODE" in
         [[ -f "$DISK" ]] || { echo "missing $DISK; run setup.sh --install" >&2; exit 1; }
         args+=(
             -drive "file=$DISK,format=qcow2,if=virtio"
-            -append "root=/dev/vda3 modules=virtio_net console=ttyS0"
+            -append "root=/dev/vda3 modules=virtio_net console=ttyS0 $kernel_append_extra"
         )
         ;;
 esac
@@ -156,9 +167,10 @@ def drain_console():
                 data = os.read(fd, 65536)
             except OSError:
                 return
-            if not data:
-                return
-            log.write(data)
+            if data:
+                log.write(data)
+            # A PTY can occasionally report readable with no data; keep going
+            # rather than ending the console log early.
 
 threading.Thread(target=drain_console, daemon=True).start()
 master, slave = pty.openpty()
@@ -192,8 +204,6 @@ PY
     exit 0
 fi
 
-if [[ -t 0 ]]; then
-    echo "COM1 console + monitor on this terminal, Ctrl-a x to quit" >&2
-    echo "guest serial /dev/ttyS1 exposed at $VM_DIR/com2.pty" >&2
-fi
+echo "console (ttyS0): $VM_DIR/com1.pty" >&2
+echo "port under test (ttyS1): $VM_DIR/com2.pty" >&2
 exec qemu-system-x86_64 "${args[@]}" ${QEMU_EXTRA:-}
