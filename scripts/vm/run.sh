@@ -7,6 +7,9 @@
 #   scripts/vm/run.sh --detach   same as --iso, but run headless in the
 #                                background and log the COM1 console to
 #                                build/vm/console.log
+#   scripts/vm/run.sh --detach --no-console-log
+#                                run headless but leave com1.pty to a caller
+#                                (e.g. scripts/vm/uart-framing.py)
 #   scripts/vm/run.sh --stop     stop a --detach instance
 #
 # `--install` / `--disk` combine with `--detach` and `--stop`.
@@ -35,14 +38,16 @@ BOOT="$VM_DIR/boot"
 MODE=iso
 DETACH=0
 STOP=0
+DRAIN_CONSOLE=1
 for arg in "$@"; do
     case "$arg" in
         --iso) MODE=iso ;;
         --install) MODE=install ;;
         --disk) MODE=disk ;;
         --detach) DETACH=1 ;;
+        --no-console-log) DRAIN_CONSOLE=0 ;;
         --stop) STOP=1 ;;
-        -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
@@ -142,10 +147,11 @@ if [[ "$DETACH" -eq 1 ]]; then
     log="$VM_DIR/console.log"
     pidfile="$VM_DIR/qemu.pid"
     rm -f "$log" "$pidfile"
-    python3 - "$log" "$pidfile" "$VM_DIR/com1.pty" qemu-system-x86_64 "${args[@]}" <<'PY' &
+    python3 - "$log" "$pidfile" "$VM_DIR/com1.pty" "$DRAIN_CONSOLE" qemu-system-x86_64 "${args[@]}" <<'PY' &
 import errno, os, pty, select, subprocess, sys, threading, time
 
-log_path, pid_path, console_link, cmd = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+log_path, pid_path, console_link, drain, cmd = (
+    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1", sys.argv[5:])
 
 def drain_console():
     """Copy the guest console (COM1 PTY) into console.log."""
@@ -172,7 +178,8 @@ def drain_console():
             # A PTY can occasionally report readable with no data; keep going
             # rather than ending the console log early.
 
-threading.Thread(target=drain_console, daemon=True).start()
+if drain:
+    threading.Thread(target=drain_console, daemon=True).start()
 master, slave = pty.openpty()
 proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
 os.close(slave)

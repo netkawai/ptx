@@ -63,20 +63,32 @@ interactively; quit with `Ctrl-A X`.
 An installed disk (`build/vm/alpine.qcow2`, `run.sh --install` once) is only
 needed to persist guest state.
 
-### Framing/baud verification (7E1, 2 Mbps, RTS/CTS)
+### Framing verification (7E1, RTS/CTS)
 
 A PTY pins the byte size to 8 and drops parity **in the kernel**
 (`pty_set_termios` forces `CS8|CREAD`), so a PTY cannot prove 7E1. The guest
-UART can. From the COM1 console:
+UART can. `scripts/vm/uart-framing.py` logs in on COM1, sets each framing on
+`/dev/ttyS1`, and asserts `stty` read it back unchanged:
 
 ```sh
-stty -F /dev/ttyS1 115200 cs7 parenb -parodd -crtscts   # 7E1, no flow
-stty -F /dev/ttyS1 2000000 cs8 -parenb crtscts          # 2 Mbps, RTS/CTS
-stty -F /dev/ttyS1 -a </dev/null                        # read back
+scripts/vm/run.sh --detach --no-console-log
+sleep 15
+python3 scripts/vm/uart-framing.py
+scripts/vm/run.sh --stop
 ```
 
-Note `/dev/ttyS1` is `crw--w---- root:root`; run as root in the guest (login
-on COM1 is root, no password).
+Cases: 9600/115200 × 8N1/7E1/7O1 × RTS/CTS on/off. All pass; the read-back
+tracks the request (7E1 → `cs7 parenb`, 8N1 → `cs8 -parenb`), so it is a real
+assertion.
+
+**2 Mbps is not supported by this guest.** The emulated `8250` rejects it
+(`stty ... 2000000` → "cannot perform all requested operations"), so the
+script sticks to 9600 and 115200. Byte-path integrity (writes, reads, framing
+side effects) is covered by `tests/test_serial.c` on the host side; the guest
+proves only that `serial8250` keeps the framing.
+
+Note `/dev/ttyS1` is `crw--w---- root:root`; the console login is root, no
+password.
 
 ## Bridging / two-host-only ends
 

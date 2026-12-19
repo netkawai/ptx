@@ -116,6 +116,30 @@ Both scripts and README updated; the UART matrix stays covered by
 `tests/test_serial.c` on the host PTY (baud/CRTSCTS/stop bits) with
 data-bits/parity asserted where the driver keeps them.
 
+### `scripts/vm/uart-framing.py` (option 1, done)
+
+Drives the guest over the COM1 console (`com1.pty`) to configure `/dev/ttyS1`
+and asserts the `stty` read-back. Result: **9600/115200 × 8N1/7E1/7O1 ×
+RTS/CTS on/off all pass**, and the read-back tracks the request, so 7E1 is
+genuinely validated on the real `serial8250` path (which a PTY cannot do).
+
+Findings while building it:
+
+- **2 Mbps is rejected** by the emulated 8250 ("cannot perform all requested
+  operations"), so the matrix uses 9600/115200. ptx itself still accepts the
+  rate for real hardware.
+- **Byte round-trip through the guest UART is unreliable**: `dd`/`head` on
+  `/dev/ttyS1` block on open waiting for carrier and read nothing through the
+  console-launched helper. Byte integrity is therefore covered by
+  `tests/test_serial.c` on the host side; the guest script proves framing
+  only. This split is deliberate, not an oversight.
+- A previous `--detach` drainer owned the COM1 read side, so a second console
+  client saw nothing; added `run.sh --detach --no-console-log` and made the
+  script auto-detect PTY vs. log.
+- `run.sh`'s console drainer ended on a transient empty read; fixed.
+- Guest console markers needed a per-call unique suffix, or stale text in the
+  console capture matched early.
+
 ## Still open
 
 - `[ptx]` `cols`/`rows` only affect the initial VTerm allocation; the window
