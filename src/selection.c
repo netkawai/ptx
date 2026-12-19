@@ -76,13 +76,27 @@ void paste_clipboard(TerminalApp *app) {
     size_t n = 0;
     const char *text = ptx_bytes_get_data(content, &n);
     if (text && n > 0) {
-        /* Normalise line endings: a raw terminal wants CR for "Enter". */
+        /* Normalise line endings according to [ptx] paste-newline. The
+         * default (CR) is what a line-oriented terminal wants for "Enter". */
         char *copy = malloc(n);
         if (copy) {
-            memcpy(copy, text, n);
-            for (size_t i = 0; i < n; i++)
-                if (copy[i] == '\n') copy[i] = '\r';
-            terminal_write(app, copy, n);
+            size_t out = 0;
+            for (size_t i = 0; i < n; i++) {
+                char c = text[i];
+                switch (app->paste_newline) {
+                case PTX_PASTE_AS_IS:
+                    copy[out++] = c;
+                    break;
+                case PTX_PASTE_LF:
+                    if (c != '\r') copy[out++] = c;
+                    break;
+                case PTX_PASTE_CR:
+                default:
+                    copy[out++] = (c == '\n') ? '\r' : c;
+                    break;
+                }
+            }
+            terminal_write(app, copy, out);
             free(copy);
         }
     }

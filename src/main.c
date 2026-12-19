@@ -1,5 +1,6 @@
 #include "app.h"
 #include "buffer.h"
+#include "config.h"
 #include "input.h"
 #include "layout.h"
 #include "menu.h"
@@ -7,9 +8,11 @@
 #include "render.h"
 #include "scrollbar.h"
 #include "selection.h"
+#include "serial.h"
 #include "terminal.h"
 
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -188,6 +191,134 @@ static void handle_event(PtxApplication *application, const PtxEvent *event,
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* Command line                                                        */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    const char     *serial_path;    /* --serial DEV, NULL for the shell */
+    const char     *config_path;    /* --config PATH, NULL for discovery */
+    const char     *info_path;      /* --serial-info DEV: probe and exit */
+    PtxSerialConfig serial;         /* raw 8N1 unless config says otherwise */
+} CliOptions;
+
+static void usage(FILE *out) {
+    fprintf(out,
+        "usage: ptx [--serial DEV] [--config PATH]\n"
+        "\n"
+        "  --serial DEV      open DEV instead of running $SHELL. DEV is any\n"
+        "                    character device: a UART (/dev/ttyS0), a USB\n"
+        "                    adapter (/dev/ttyUSB0) or a host PTY such as\n"
+        "                    build/vm/com2.pty from the QEMU test VM.\n"
+        "                    Port settings come from [serial] in the config.\n"
+        "  --config PATH     read PATH instead of $PTX_CONFIG, then\n"
+        "                    $XDG_CONFIG_HOME/ptx/config (~/.config/ptx/config),\n"
+        "                    then /etc/ptx/config. The file uses git-config\n"
+        "                    syntax; see docs/config.md.\n"
+        "  --serial-info DEV open DEV, apply the [serial] settings, print what\n"
+        "                    the driver actually honoured, and exit. Use it to\n"
+        "                    verify a real UART (baud/parity/flow control).\n"
+        "  -h, --help        show this help\n");
+}
+
+/* --serial-info: report what the device really applied, so a real UART can
+ * be checked from the shell (the unit tests use the same read-back API). */
+static int probe_serial(const char *path, const PtxSerialConfig *cfg) {
+    PtxError *error = NULL;
+    int fd = ptx_io_open(path, &error);
+    if (fd < 0) {
+        fprintf(stderr, "ptx: %s: %s\n", path,
+                error ? ptx_error_get_message(error) : "cannot open");
+        ptx_error_free(error);
+        return 1;
+    }
+    bool ok = ptx_serial_configure(fd, cfg, &error);
+    if (!ok) {
+        fprintf(stderr, "ptx: %s: %s\n", path,
+                error ? ptx_error_get_message(error) : "cannot configure");
+        ptx_error_free(error);
+        ptx_io_close(fd);
+        return 1;
+    }
+    PtxSerialConfig got;
+    if (ptx_serial_read_config(fd, &got)) {
+        printf("%s\n", path);
+        printf("  baud       : %d\n", got.baud);
+        printf("  data bits  : %d\n", got.data_bits);
+        printf("  parity     : %s\n",
+               got.parity ? (got.parity == 'e' ? "even" : "odd") : "none");
+        printf("  stop bits  : %d\n", got.stop_bits);
+        printf("  flow       : %s\n", got.hardware_flow ? "RTS/CTS" : "none");
+        if (got.data_bits != (cfg->data_bits ? cfg->data_bits : 8) ||
+            got.parity != cfg->parity)
+            printf("  note       : driver normalised the request (PTY?)\n");
+    } else {
+        printf("%s: no termios (not a character device)\n", path);
+    }
+    ptx_io_close(fd);
+    return 0;
+}
+
+/* Whether @arg is exactly @name or starts with "@name=". */
+static bool is_option(const char *arg, const char *name) {
+    size_t len = strlen(name);
+    return strncmp(arg, name, len) == 0 && (arg[len] == '\0' || arg[len] == '=');
+}
+
+/* Yields the value of an option already matched with is_option(). A bare
+ * "--name" takes the next argv entry; a missing one yields "". */
+static const char *option_value(const char *arg, const char *name, int argc,
+                                char *argv[], int *index) {
+    size_t len = strlen(name);
+    if (arg[len] == '=') return arg + len + 1;
+    return (*index + 1 < argc) ? argv[++*index] : "";
+}
+
+/* Returns 0 to continue, 1 to exit successfully, -1 on a usage error. */
+static int parse_args(int argc, char *argv[], CliOptions *opts) {
+    memset(opts, 0, sizeof(*opts));
+
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+
+        if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+            usage(stdout);
+            return 1;
+        }
+        if (is_option(arg, "--serial-info")) {
+            const char *value = option_value(arg, "--serial-info", argc, argv, &i);
+            if (value[0] == '\0') {
+                fprintf(stderr, "ptx: --serial-info needs a device path\n");
+                return -1;
+            }
+            opts->info_path = value;
+            continue;
+        }
+        if (is_option(arg, "--serial")) {
+            const char *value = option_value(arg, "--serial", argc, argv, &i);
+            if (value[0] == '\0') {
+                fprintf(stderr, "ptx: --serial needs a device path\n");
+                return -1;
+            }
+            opts->serial_path = value;
+            continue;
+        }
+        if (is_option(arg, "--config")) {
+            const char *value = option_value(arg, "--config", argc, argv, &i);
+            if (value[0] == '\0') {
+                fprintf(stderr, "ptx: --config needs a path\n");
+                return -1;
+            }
+            opts->config_path = value;
+            continue;
+        }
+        fprintf(stderr, "ptx: unknown argument: %s\n", arg);
+        usage(stderr);
+        return -1;
+    }
+    return 0;
+}
+
 static bool load_font(TerminalApp *app) {
 #if defined(__APPLE__)
     static const char *const candidates[] = {
@@ -219,8 +350,14 @@ static bool load_font(TerminalApp *app) {
     return false;
 }
 
+/* Serial path string owned by the resolved config, freed with it. The config
+ * outlives every local in main(), so this is the only bookkeeping needed. */
+static const char *g_config_serial_path;
+
 static void shutdown_app(TerminalApp *app) {
     terminal_free(app);
+    serial_cleanup();
+    ptx_config_finish();
     layout_free(app);
     buffer_free(app);
 
@@ -232,20 +369,59 @@ static void shutdown_app(TerminalApp *app) {
 
     vterm_free(app->vterm);
     ptx_application_unref(app->application);
+
+    if (g_config_serial_path) {
+        free((void *)g_config_serial_path);
+        g_config_serial_path = NULL;
+    }
 }
 
 int main(int argc, char *argv[]) {
-    (void)argc; (void)argv;
+    CliOptions opts;
+    int parsed = parse_args(argc, argv, &opts);
+    if (parsed > 0) return 0;
+    if (parsed < 0) return 2;
+
+    /* Layer the config under the CLI: --serial overrides serial.path, and
+     * --config replaces file discovery. */
+    PtxConfig config = { 0 };
+    PtxError *error = NULL;
+    ptx_config_load(&config, opts.config_path, &error);
+    if (error) {
+        ptx_warning("Config: %s", ptx_error_get_message(error));
+        ptx_error_free(error);
+        error = NULL;
+    }
+    if (ptx_config_path())
+        ptx_message("Using config: %s", ptx_config_path());
+
+    if (!opts.serial_path) {
+        opts.serial_path = config.serial_path;
+        g_config_serial_path = config.serial_path;   /* owned by config */
+    }
+    opts.serial.baud          = (PtxSerialBaud)config.baud;
+    opts.serial.data_bits     = config.data_bits;
+    opts.serial.stop_bits     = config.stop_bits;
+    opts.serial.parity        = config.parity;
+    opts.serial.hardware_flow = config.hardware_flow;
+
+    if (opts.info_path) {
+        int rc = probe_serial(opts.info_path, &opts.serial);
+        g_config_serial_path = NULL;     /* owned by config, freed below */
+        ptx_config_free_values(&config);
+        ptx_config_finish();
+        return rc;
+    }
 
     TerminalApp app = { .running = true };
-    app.rows = 24;
-    app.cols = 80;
+    app.rows = config.rows > 0 ? config.rows : 24;
+    app.cols = config.cols > 0 ? config.cols : 80;
+    app.scrollback_limit = config.scrollback;
+    app.paste_newline = config.paste_newline;
     app.pty_master = -1;
     app.shell_pid = -1;
     app_mark_dirty(&app);
     app.vterm_lock = ptx_mutex_new();
-
-    PtxError *error = NULL;
     app.application = ptx_application_new("org.ptx.Ptx",
                                           PTX_APPLICATION_FLAGS_NONE, &error);
     if (!app.application) {
@@ -256,7 +432,13 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    PtxWindow window = { "ptx - Resizable Shell Engine", 720, 400 };
+    char title[512];
+    if (opts.serial_path)
+        snprintf(title, sizeof(title), "ptx - %s", opts.serial_path);
+    else
+        snprintf(title, sizeof(title), "ptx - Resizable Shell Engine");
+
+    PtxWindow window = { title, 720, 400 };
     if (!ptx_application_add_window(app.application, &window, &error)) {
         ptx_warning("Cannot create the window: %s",
                     ptx_error_get_message(error));
@@ -302,10 +484,25 @@ int main(int argc, char *argv[]) {
     buffer_init(&app);
     layout_init(&app);
 
-    if (!terminal_spawn(&app)) {
+    /* --serial replaces the shell: the session reads from a UART/PTY instead
+     * of a forked login shell, but shares the reader thread and screen. */
+    bool attached = opts.serial_path
+                        ? serial_attach(&app, opts.serial_path, &opts.serial,
+                                        &error)
+                        : terminal_spawn(&app);
+    if (!attached) {
+        if (opts.serial_path)
+            ptx_warning("Cannot open serial port %s: %s", opts.serial_path,
+                        ptx_error_get_message(error));
+        ptx_error_free(error);
         shutdown_app(&app);
         return 1;
     }
+    if (opts.serial_path)
+        ptx_message("Serial port: %s (%d baud, %d%c%d, %s flow)",
+                    opts.serial_path, config.baud, config.data_bits,
+                    config.parity ? config.parity : 'N', config.stop_bits,
+                    config.hardware_flow ? "RTS/CTS" : "none");
 
     recompute_layout(&app, ptx_application_get_width(app.application),
                      ptx_application_get_height(app.application));

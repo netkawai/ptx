@@ -779,11 +779,16 @@ void *ptx_io_read(int fd, size_t max) {
 size_t ptx_io_write_all(int fd, const void *data, size_t size) {
     const char *p = data;
     size_t written = 0;
+    int eagain = 0;
     while (written < size) {
         ssize_t n = write(fd, p + written, size - written);
-        if (n > 0) { written += (size_t)n; continue; }
+        if (n > 0) { written += (size_t)n; eagain = 0; continue; }
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            /* A serial peer or child may be slow, but if it never drains
+             * (gone, or the feed is not running) give up instead of
+             * spinning forever. ~5 s with 1 ms backoff. */
+            if (++eagain > 5000) break;
             ptx_usleep(1000);
             continue;
         }

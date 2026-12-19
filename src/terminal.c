@@ -106,6 +106,11 @@ static int pty_read_worker(void *data) {
     return 0;
 }
 
+PtxThread *terminal_start_reader(TerminalApp *app) {
+    app->read_thread = ptx_thread_new("PTY_Reader", pty_read_worker, app);
+    return app->read_thread;
+}
+
 /* ------------------------------------------------------------------ */
 /* Spawn                                                               */
 /* ------------------------------------------------------------------ */
@@ -146,8 +151,7 @@ bool terminal_spawn(TerminalApp *app) {
 
     ptx_io_set_nonblocking(app->pty_master);
 
-    app->read_thread = ptx_thread_new("PTY_Reader", pty_read_worker, app);
-    return app->read_thread != NULL;
+    return terminal_start_reader(app) != NULL;
 }
 
 void terminal_write(TerminalApp *app, const char *buf, size_t len) {

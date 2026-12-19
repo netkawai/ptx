@@ -24,7 +24,15 @@ typedef struct PtxScrollbar  PtxScrollbar;
 /* ---- Tunables ---------------------------------------------------- */
 #define FONT_SIZE      16.0f
 #define SCROLLBAR_W    12        /* reserved gutter on the right edge */
-#define MAX_SCROLLBACK 5000      /* history lines kept in memory */
+#define MAX_SCROLLBACK 5000      /* default history depth ([ptx] scrollback) */
+
+/* How pasted text is normalised before it reaches the terminal. Mirrors
+ * PtxPasteNewline in config.h (kept here so app.h needs no config include). */
+typedef enum {
+    PTX_PASTE_CR = 0,       /* '\n' -> '\r' (Enter) */
+    PTX_PASTE_AS_IS,        /* write the clipboard bytes unchanged */
+    PTX_PASTE_LF,           /* drop '\r', keep '\n' */
+} PtxPasteMode;
 
 #define MENU_PAD        6        /* padding around the context menu items */
 #define MENU_ITEM_PADX  12       /* horizontal padding inside a menu item */
@@ -82,6 +90,8 @@ typedef struct {
     int              dirty;
 
     Scrollback       sb;
+    int              scrollback_limit;   /* [ptx] scrollback, MAX_SCROLLBACK */
+    PtxPasteMode     paste_newline;      /* [ptx] paste-newline */
     /* Model for the viewport. `value` is the number of lines scrolled up
      * from the live screen: 0 = bottom (live), upper - page_size = oldest.
      * upper = scrollback lines + screen rows, page_size = screen rows. */

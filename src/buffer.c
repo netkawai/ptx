@@ -58,7 +58,9 @@ void buffer_set_viewport(TerminalApp *app, int rows) {
 
 static void sb_trim(TerminalApp *app) {
     Scrollback *sb = &app->sb;
-    while (sb->len > MAX_SCROLLBACK) {
+    int limit = app->scrollback_limit > 0 ? app->scrollback_limit
+                                          : MAX_SCROLLBACK;
+    while (sb->len > limit) {
         free(sb->lines[0].cells);
         memmove(&sb->lines[0], &sb->lines[1],
                 (size_t)(sb->len - 1) * sizeof(SbLine));

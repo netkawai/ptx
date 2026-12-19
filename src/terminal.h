@@ -6,6 +6,10 @@
 /* Fork the user's shell into a pty and start the reader thread. */
 bool terminal_spawn(TerminalApp *app);
 
+/* Start the reader thread on app->pty_master, feeding app->vterm. Shared by
+ * the shell backend (terminal_spawn) and the serial backend (serial_attach). */
+PtxThread *terminal_start_reader(TerminalApp *app);
+
 /* Write bytes to the child, handling partial writes and EAGAIN. */
 void terminal_write(TerminalApp *app, const char *buf, size_t len);
 
