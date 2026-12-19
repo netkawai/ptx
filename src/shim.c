@@ -1344,7 +1344,10 @@ void ptx_debug_bytes(const char *category, const char *direction,
                      const void *data, size_t size) {
     if (!ptx_debug_enabled(category)) return;
     const unsigned char *p = data;
-    char line[3 * 32 + 32];
+    /* Each byte renders as "xx " (3 chars) plus one printable placeholder and
+     * one separating space, so a 32-byte row is at most 32 * 5 = 160 chars,
+     * plus a terminator. */
+    char line[32 * 5 + 1];
     size_t off = 0;
     fprintf(stderr, "ptx-debug: %s %s %zu bytes\n", category, direction, size);
     while (off < size) {
