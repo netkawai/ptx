@@ -65,3 +65,7 @@ December 2026 is the current uncommitted change (see
 
 The per-topic documents repeat the relevant rows with more detail.
 
+For the durable decision record (architecture summary, cursor policy, and the
+same history in table form), see
+`sessions/memory/2026-12-19-terminal-rendering-and-cursor.md`.
+

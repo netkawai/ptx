@@ -4,6 +4,9 @@ ptx is a terminal emulator. A program (a shell, `opencode`, `nvim`, ...) writes
 bytes to a pseudo-terminal (PTY); ptx turns them into cells and draws the cells.
 This document describes the shape of that pipeline and the threads that run it.
 
+For the decision record and a single history table, see
+`sessions/memory/2026-12-19-terminal-rendering-and-cursor.md`.
+
 ## The layers
 
 ```
