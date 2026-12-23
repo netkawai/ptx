@@ -8,10 +8,36 @@
 #include <string.h>
 #include <termios.h>
 
+#if defined(__APPLE__)
+#include <sys/ioctl.h>
+#include <IOKit/serial/ioss.h>   /* IOSSIOSPEED: arbitrary baud rates */
+#endif
+
 /* Path of the attached port, for the window title and logs. Owned here. */
 static char *g_serial_path;
 
 static speed_t baud_to_speed(PtxSerialBaud baud) {
+#if defined(__APPLE__)
+    /* Darwin's speed_t constants are the numeric baud rates themselves, and
+     * its <termios.h> only defines B* up to B230400. The higher rates still
+     * have a numeric speed_t value and work via tcsetattr on PTYs (and are
+     * covered by the IOSSIOSPEED fallback for real UARTs). */
+    switch (baud) {
+    case PTX_SERIAL_BAUD_9600:
+    case PTX_SERIAL_BAUD_19200:
+    case PTX_SERIAL_BAUD_38400:
+    case PTX_SERIAL_BAUD_57600:
+    case PTX_SERIAL_BAUD_115200:
+    case PTX_SERIAL_BAUD_230400:
+    case PTX_SERIAL_BAUD_460800:
+    case PTX_SERIAL_BAUD_921600:
+    case PTX_SERIAL_BAUD_1000000:
+    case PTX_SERIAL_BAUD_2000000:
+        return (speed_t)baud;
+    default:
+        return 0;
+    }
+#else
     switch (baud) {
     case PTX_SERIAL_BAUD_9600:   return B9600;
     case PTX_SERIAL_BAUD_19200:  return B19200;
@@ -33,6 +59,7 @@ static speed_t baud_to_speed(PtxSerialBaud baud) {
 #endif
     default:                      return 0;
     }
+#endif
 }
 
 PtxSerialBaud ptx_serial_baud_from_string(const char *text) {
@@ -111,13 +138,48 @@ static bool configure_termios(int fd, const PtxSerialConfig *cfg,
     tio.c_cc[VMIN]  = 0;            /* non-blocking-ish: return what arrived */
     tio.c_cc[VTIME] = 0;
 
+    bool need_speed_ioctl = false;
     if (tcsetattr(fd, TCSANOW, &tio) != 0) {
-        if (error && !*error)
-            *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, strerror(errno));
-        if (ptx_debug_enabled("serial"))
-            ptx_debug("serial: tcsetattr failed: %s", strerror(errno));
-        return false;
+#if defined(__APPLE__)
+        /* A real macOS UART driver may reject a non-standard numeric speed in
+         * tcsetattr; apply the rest of the settings at a standard speed and
+         * set the requested rate with IOSSIOSPEED below. */
+        if (speed > (speed_t)230400) {
+            cfsetispeed(&tio, B9600);
+            cfsetospeed(&tio, B9600);
+            if (tcsetattr(fd, TCSANOW, &tio) == 0)
+                need_speed_ioctl = true;
+        }
+#endif
+        if (!need_speed_ioctl) {
+            if (error && !*error)
+                *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, strerror(errno));
+            if (ptx_debug_enabled("serial"))
+                ptx_debug("serial: tcsetattr failed: %s", strerror(errno));
+            return false;
+        }
     }
+
+#if defined(__APPLE__)
+    /* tcsetattr can silently clamp a high rate on some drivers; only issue
+     * IOSSIOSPEED when the read-back did not keep what was requested. PTYs
+     * accept numeric speeds via tcsetattr and reject this ioctl (ENOTTY). */
+    if (!need_speed_ioctl && speed > (speed_t)230400) {
+        struct termios check;
+        if (tcgetattr(fd, &check) == 0 && cfgetispeed(&check) != speed)
+            need_speed_ioctl = true;
+    }
+    if (need_speed_ioctl) {
+        speed_t requested = speed;
+        if (ioctl(fd, IOSSIOSPEED, &requested) != 0) {
+            if (error && !*error)
+                *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, strerror(errno));
+            if (ptx_debug_enabled("serial"))
+                ptx_debug("serial: IOSSIOSPEED failed: %s", strerror(errno));
+            return false;
+        }
+    }
+#endif
 
     if (ptx_debug_enabled("serial")) {
         /* Log the terms we asked for *and* what the driver kept, which is the

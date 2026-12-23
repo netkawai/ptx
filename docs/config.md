@@ -100,6 +100,9 @@ ptx [--serial DEV] [--config PATH] [--serial-info DEV]
   #   flow       : RTS/CTS
   ```
 
+  On macOS, rates above 230400 use `IOSSIOSPEED` when the driver rejects or
+  clamps the numeric termios speed; PTYs accept the speed directly.
+
 ## Testing against virtual hardware
 
 `scripts/vm/` provides a QEMU guest whose COM2 is exposed as

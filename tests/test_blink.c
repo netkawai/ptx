@@ -63,8 +63,28 @@ int main(void) {
     assert(ptx_app != NULL);
     PtxWindow window = { "blink", 320, 96 };
     assert(ptx_application_add_window(ptx_app, &window, &error));
-    void *font = ptx_font_new("/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
-                              FONT_SIZE, &error);
+    static const char *const font_candidates[] = {
+#if defined(__APPLE__)
+        "/System/Library/Fonts/Supplemental/Courier New.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/Monaco.ttf",
+#else
+        "/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+#endif
+    };
+    void *font = NULL;
+    for (size_t i = 0; i < sizeof(font_candidates) / sizeof(font_candidates[0]); i++) {
+        ptx_error_free(error);
+        error = NULL;
+        font = ptx_font_new(font_candidates[i], FONT_SIZE, &error);
+        if (font) break;
+    }
+    ptx_error_free(error);
+    error = NULL;
     assert(font != NULL);
 
     TerminalApp app;
