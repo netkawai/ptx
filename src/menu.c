@@ -26,9 +26,11 @@ static int menu_item_height(TerminalApp *app) {
 
 static PtxRect menu_item_rect(TerminalApp *app, int item) {
     int item_h = menu_item_height(app);
-    return PTX_RECT_INIT(app->menu_x + MENU_PAD,
-                         app->menu_y + MENU_PAD + item * item_h,
-                         app->menu_w - MENU_PAD * 2, item_h);
+    return PTX_RECT_INIT(app->menu_x + (float)MENU_PAD,
+                         app->menu_y + (float)MENU_PAD +
+                             (float)(item * item_h),
+                         (float)(app->menu_w - MENU_PAD * 2),
+                         (float)item_h);
 }
 
 /* The scene built by the last frame's draw_context_menu(). This is a no-op

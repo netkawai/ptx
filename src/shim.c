@@ -25,21 +25,16 @@
  *   ptx_text_* / ptx_layout_*     Pango
  */
 
-#define _POSIX_C_SOURCE 200809L
-
 #include "ptx.h"
+#include "ptx_platform.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
-#include <errno.h>
-#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
 
 /* ------------------------------------------------------------------ */
 /* PtxError                                                            */
@@ -54,7 +49,7 @@ PtxError *ptx_error_new(PtxErrorDomain domain, const char *message) {
     PtxError *error = calloc(1, sizeof(*error));
     if (!error) return NULL;
     error->domain = domain;
-    error->message = strdup(message ? message : "");
+    error->message = ptx_platform_strdup(message ? message : "");
     if (!error->message) { free(error); return NULL; }
     return error;
 }
@@ -465,7 +460,7 @@ static void scene_append_text(PtxScene *scene, TTF_Font *font,
                               const char *text, const PtxColor *color,
                               float x, float y) {
     if (scene->gpu) {
-        char *copy = text ? strdup(text) : NULL;
+        char *copy = text ? ptx_platform_strdup(text) : NULL;
         if (!copy) {
             scene_fail(scene, "Out of memory recording a scene node");
             return;
@@ -697,11 +692,11 @@ int64_t ptx_get_monotonic_time(void) {
 
 typedef struct {
     size_t        size;
-    unsigned char data[];
+    unsigned char data[1];
 } PtxBytes;
 
 void *ptx_bytes_new(const void *data, size_t size) {
-    PtxBytes *bytes = malloc(sizeof(*bytes) + size + 1);
+    PtxBytes *bytes = malloc(offsetof(PtxBytes, data) + size + 1);
     if (!bytes) return NULL;
     bytes->size = size;
     if (size && data) memcpy(bytes->data, data, size);
@@ -717,84 +712,6 @@ const void *ptx_bytes_get_data(const void *bytes, size_t *size) {
 
 void ptx_bytes_unref(void *bytes) {
     free(bytes);
-}
-
-/* ------------------------------------------------------------------ */
-/* Pipes and descriptors (GIOStream)                                   */
-/* ------------------------------------------------------------------ */
-
-bool ptx_io_open_pipe(int *read_fd, int *write_fd) {
-    int fds[2];
-    if (pipe(fds) != 0) return false;
-    for (int i = 0; i < 2; i++) {
-        fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL, 0) | O_NONBLOCK);
-        fcntl(fds[i], F_SETFD, FD_CLOEXEC);
-    }
-    if (read_fd) *read_fd = fds[0];
-    if (write_fd) *write_fd = fds[1];
-    return true;
-}
-
-int ptx_io_open(const char *host, PtxError **error) {
-    int fd = open(host, O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (fd < 0) set_error(error, PTX_ERROR_DOMAIN_IO, strerror(errno));
-    return fd;
-}
-
-void ptx_io_close(int fd) {
-    if (fd >= 0) close(fd);
-}
-
-void ptx_io_set_nonblocking(int fd) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags != -1) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-}
-
-bool ptx_io_set_winsize(int fd, int rows, int cols, int width_px,
-                        int height_px) {
-    struct winsize ws = {
-        .ws_row = (unsigned short)rows,
-        .ws_col = (unsigned short)cols,
-        .ws_xpixel = (unsigned short)width_px,
-        .ws_ypixel = (unsigned short)height_px,
-    };
-    return ioctl(fd, TIOCSWINSZ, &ws) == 0;
-}
-
-void *ptx_io_read(int fd, size_t max) {
-    PtxBytes *bytes = malloc(sizeof(*bytes) + max + 1);
-    if (!bytes) return NULL;
-
-    ssize_t n;
-    do {
-        n = read(fd, bytes->data, max);
-    } while (n < 0 && errno == EINTR);
-
-    if (n <= 0) { free(bytes); return NULL; }
-    bytes->size = (size_t)n;
-    bytes->data[n] = 0;
-    return bytes;
-}
-
-size_t ptx_io_write_all(int fd, const void *data, size_t size) {
-    const char *p = data;
-    size_t written = 0;
-    int eagain = 0;
-    while (written < size) {
-        ssize_t n = write(fd, p + written, size - written);
-        if (n > 0) { written += (size_t)n; eagain = 0; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            /* A serial peer or child may be slow, but if it never drains
-             * (gone, or the feed is not running) give up instead of
-             * spinning forever. ~5 s with 1 ms backoff. */
-            if (++eagain > 5000) break;
-            ptx_usleep(1000);
-            continue;
-        }
-        break;
-    }
-    return written;
 }
 
 /* ------------------------------------------------------------------ */
@@ -821,11 +738,44 @@ void *ptx_clipboard_get_content(PtxClipboard *clipboard) {
     return bytes;
 }
 
+#ifdef _WIN32
+/* Windows CF_UNICODETEXT uses CRLF. Normalise lone LF to CRLF before handing
+ * text to SDL so copied multi-line selections paste cleanly in other apps. */
+static char *clipboard_crlf(const char *text) {
+    size_t n = strlen(text);
+    size_t extra = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (text[i] == '\n' && (i == 0 || text[i - 1] != '\r'))
+            extra++;
+    }
+    char *out = malloc(n + extra + 1);
+    if (!out) return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (text[i] == '\n' && (i == 0 || text[i - 1] != '\r'))
+            out[j++] = '\r';
+        out[j++] = text[i];
+    }
+    out[j] = '\0';
+    return out;
+}
+#endif
+
 bool ptx_clipboard_set_content(PtxClipboard *clipboard, const char *text) {
     if (!text) text = "";
+#ifdef _WIN32
+    char *normalised = clipboard_crlf(text);
+    if (!normalised) return false;
+    bool ok = (clipboard && clipboard->primary)
+                  ? SDL_SetPrimarySelectionText(normalised)
+                  : SDL_SetClipboardText(normalised);
+    free(normalised);
+    return ok;
+#else
     if (clipboard && clipboard->primary)
         return SDL_SetPrimarySelectionText(text);
     return SDL_SetClipboardText(text);
+#endif
 }
 
 /* Map an SDL3 keycode (SDLK_*) onto the abstract, GDK-style PTX_KEY_* the
@@ -987,7 +937,7 @@ PtxApplication *ptx_application_new(const char *app_id,
     }
     self->refs = 1;
     self->flags = flags;
-    self->app_id = strdup(app_id ? app_id : "ptx");
+    self->app_id = ptx_platform_strdup(app_id ? app_id : "ptx");
     g_main_thread_id = (uint64_t)SDL_GetCurrentThreadID();
     return self;
 }
@@ -1354,7 +1304,8 @@ void ptx_debug_bytes(const char *category, const char *direction,
         size_t n = size - off > 32 ? 32 : size - off;
         size_t w = 0;
         for (size_t i = 0; i < n; i++) {
-            w += (size_t)sprintf(line + w, "%02x ", p[off + i]);
+            w += (size_t)snprintf(line + w, sizeof(line) - w, "%02x ",
+                                  p[off + i]);
             line[w++] = (p[off + i] >= 0x20 && p[off + i] < 0x7f)
                             ? (char)p[off + i] : '.';
             line[w++] = ' ';

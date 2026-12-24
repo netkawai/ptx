@@ -2,6 +2,7 @@
 
 #include "serial.h"
 #include "terminal.h"
+#include "ptx_platform.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -60,24 +61,6 @@ static speed_t baud_to_speed(PtxSerialBaud baud) {
     default:                      return 0;
     }
 #endif
-}
-
-PtxSerialBaud ptx_serial_baud_from_string(const char *text) {
-    if (!text) return 0;
-    long value = strtol(text, NULL, 10);
-    switch (value) {
-    case 9600:   return PTX_SERIAL_BAUD_9600;
-    case 19200:  return PTX_SERIAL_BAUD_19200;
-    case 38400:  return PTX_SERIAL_BAUD_38400;
-    case 57600:  return PTX_SERIAL_BAUD_57600;
-    case 115200: return PTX_SERIAL_BAUD_115200;
-    case 230400: return PTX_SERIAL_BAUD_230400;
-    case 460800:  return PTX_SERIAL_BAUD_460800;
-    case 921600:  return PTX_SERIAL_BAUD_921600;
-    case 1000000: return PTX_SERIAL_BAUD_1000000;
-    case 2000000: return PTX_SERIAL_BAUD_2000000;
-    default:      return 0;
-    }
 }
 
 /* ---- termios ------------------------------------------------------ */
@@ -269,11 +252,18 @@ bool serial_attach(TerminalApp *app, const char *path,
 
     ptx_io_set_nonblocking(fd);
 
-    free(g_serial_path);
-    g_serial_path = strdup(path);
+    PtxPty *pty = ptx_pty_from_fd(fd);
+    if (!pty) {
+        if (error && !*error)
+            *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, "Out of memory");
+        ptx_io_close(fd);
+        return false;
+    }
 
-    app->pty_master  = fd;
-    app->shell_pid   = -1;          /* no child to kill on teardown */
+    free(g_serial_path);
+    g_serial_path = ptx_platform_strdup(path);
+
+    app->pty         = pty;
     app->serial_mode = true;        /* tags debug traces as "serial" */
 
     app->read_thread = terminal_start_reader(app);
@@ -281,8 +271,8 @@ bool serial_attach(TerminalApp *app, const char *path,
         if (error && !*error)
             *error = ptx_error_new(PTX_ERROR_DOMAIN_IO,
                                    "cannot start the reader thread");
-        ptx_io_close(fd);
-        app->pty_master = -1;
+        ptx_pty_free(pty);
+        app->pty = NULL;
         return false;
     }
     return true;

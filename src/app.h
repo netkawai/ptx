@@ -4,9 +4,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <sys/types.h>   /* pid_t */
 
 #include "ptx.h"
+#include "ptx_pty.h"
 
 #include <vterm.h>
 
@@ -83,8 +83,7 @@ typedef struct {
     VTerm           *vterm;
     VTermScreen     *vts;
 
-    int              pty_master;
-    pid_t            shell_pid;
+    PtxPty          *pty;
     PtxThread       *read_thread;
     volatile bool    running;
 

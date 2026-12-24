@@ -145,7 +145,7 @@ and Windows system libraries), so no manual `.lib` list or MSBuild property
 sheet is needed. Move the existing top-level `find_package(PkgConfig REQUIRED)`
 into the non-Windows branch so Windows does not require pkg-config.
 
-## Planned `CMakeLists.txt` changes
+## `CMakeLists.txt` changes
 
 ### Target and source split
 
@@ -242,9 +242,9 @@ On Windows:
 - `test_blink` uses the shared platform font resolver instead of the Linux
   `AdwaitaMono` path.
 
-## Planned `CMakePresets.json`
+## `CMakePresets.json`
 
-A root `CMakePresets.json` (version 6, CMake 3.25+) encodes the Windows
+The root `CMakePresets.json` (version 6, CMake 3.25+) encodes the Windows
 configure and build settings so the CLI is one command and Visual Studio/CMake
 tools can reuse the same preset:
 
@@ -295,6 +295,49 @@ binary directory) or pass the generator explicitly with `cmake -G`. The
 default checked-in preset targets VS 2022 Build Tools, which is the wider
 install base.
 
+## Non-admin / portable toolchain fallback
+
+The official Visual Studio Build Tools installer requires administrator
+elevation: running `vs_BuildTools.exe` (or `vs_setup.exe` from an offline
+layout) as a standard user triggers UAC and exits with `1602` if elevation is
+not granted. On a machine where that is not possible, use a **portable MSVC +
+Windows SDK toolchain** and the **Ninja** generator:
+
+1. Obtain a portable MSVC x64 + Windows 11 SDK root (for example with
+   [PortableBuildTools](https://github.com/Data-Oriented-House/PortableBuildTools)
+   or [msvcup](https://github.com/marler8997/msvcup), or by extracting the
+   Build Tools layout MSIs with `msiexec /a TARGETDIR=<user dir>`). The root
+   must contain `VC\Tools\MSVC\<version>` and the Windows SDK headers/libs,
+   plus a `devcmd.bat` (PortableBuildTools) or
+   `VC\Auxiliary\Build\vcvarsall.bat`.
+2. Make sure `vcvarsall.bat`/`vcvars64.bat` exist and set the x64 environment
+   (PortableBuildTools creates empty placeholder files; point them at
+   `devcmd.bat`).
+3. Install CMake and Ninja (standalone ZIPs are fine; no admin needed).
+4. Run the portable build wrapper:
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File ms-windows\scripts\build-portable.ps1 `
+  -ToolchainRoot C:\Users\you\vs-portable `
+  -Configuration Debug `
+  -CMake C:\Users\you\tools\cmake\bin\cmake.exe `
+  -Ninja C:\Users\you\tools\ninja\ninja.exe
+```
+
+`build-portable.ps1` calls the toolchain's environment script, exports
+`VS170COMNTOOLS=<root>\Common7\Tools`,
+`VCPKG_VISUAL_STUDIO_PATH=<root>`, and `VCPKG_PLATFORM_TOOLSET=v143` so vcpkg
+recognises the portable instance, runs `vcpkg install` into
+`ms-windows/vcpkg_installed/` when SDL3 is not installed yet, then configures
+CMake with `-G Ninja` and the vcpkg toolchain and builds. Because vcpkg does
+not see a registered Visual Studio instance, CMake is configured with
+`VCPKG_MANIFEST_INSTALL=OFF` after the explicit install.
+
+This fallback is only for local builds without admin. The VS generator preset
+(`cmake --preset windows-x64`) remains the normal path when Visual Studio Build
+Tools is installed; it generates `ptx.sln` and `.vcxproj` files for full Visual
+Studio.
+
 ## Commands
 
 From a normal PowerShell prompt at the repository root:
@@ -333,11 +376,12 @@ cmake --build ms-windows/build --config Release --parallel
 ctest --test-dir ms-windows/build -C Release --output-on-failure
 ```
 
-`build.ps1` is a thin wrapper around `cmake --preset`/`cmake --build`
+`build.ps1` is a thin wrapper around `cmake` configure + `cmake --build`
 (accepting `-Configuration Debug|Release`, `-Generator` override, and
 `-NoConfigure` where useful); it does not invoke MSBuild directly or maintain a
 project file. Output: `ms-windows/build/bin/Release/ptx.exe` and
-`ms-windows/build/bin/Release/vterm.dll`.
+`ms-windows/build/bin/Release/vterm.dll` (VS generator); the portable Ninja
+build writes `ms-windows/build-portable/bin/ptx.exe` and `vterm.dll`.
 
 ### Opening in Visual Studio
 

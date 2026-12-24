@@ -9,8 +9,8 @@
  * ptx can either run a shell on a freshly forked pty (terminal_spawn()) or
  * talk to an existing serial device -- a real UART, a USB adapter, or a
  * host PTY such as build/vm/com2.pty from the QEMU test VM. Both paths share
- * TerminalApp::pty_master, TerminalApp::read_thread and the libvterm screen,
- * so everything above this file (render, input, scrollback) is unchanged.
+ * TerminalApp::pty, TerminalApp::read_thread and the libvterm screen, so
+ * everything above this file (render, input, scrollback) is unchanged.
  */
 
 /* Baud rates the app accepts, mapped onto the platform speed codes. */

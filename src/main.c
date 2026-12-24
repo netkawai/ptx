@@ -5,13 +5,13 @@
 #include "layout.h"
 #include "menu.h"
 #include "ptx.h"
+#include "ptx_platform.h"
 #include "render.h"
 #include "scrollbar.h"
 #include "selection.h"
 #include "serial.h"
 #include "terminal.h"
 
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,6 +221,7 @@ static void usage(FILE *out) {
         "  -h, --help        show this help\n");
 }
 
+#ifndef _WIN32
 /* --serial-info: report what the device really applied, so a real UART can
  * be checked from the shell (the unit tests use the same read-back API). */
 static int probe_serial(const char *path, const PtxSerialConfig *cfg) {
@@ -258,6 +259,7 @@ static int probe_serial(const char *path, const PtxSerialConfig *cfg) {
     ptx_io_close(fd);
     return 0;
 }
+#endif /* !_WIN32 */
 
 /* Whether @arg is exactly @name or starts with "@name=". */
 static bool is_option(const char *arg, const char *name) {
@@ -320,29 +322,16 @@ static int parse_args(int argc, char *argv[], CliOptions *opts) {
 }
 
 static bool load_font(TerminalApp *app) {
-#if defined(__APPLE__)
-    static const char *const candidates[] = {
-        "/System/Library/Fonts/Supplemental/Courier New.ttf",
-    };
-#else
-    static const char *const candidates[] = {
-        /* Prefer faces with the full box-drawing and block set: TUIs like
-         * opencode lean on U+2500..U+259F for their whole layout. */
-        "/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
-        "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
-    };
-#endif
-    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+    char candidate[4096];
+    for (int i = 0; ptx_platform_font_candidate(i, candidate,
+                                                sizeof(candidate)); i++) {
         PtxError *error = NULL;
-        app->font = ptx_font_new(candidates[i], FONT_SIZE, &error);
+        app->font = ptx_font_new(candidate, FONT_SIZE, &error);
         if (app->font) {
-            ptx_message("Using font: %s", candidates[i]);
+            ptx_message("Using font: %s", candidate);
             return true;
         }
-        ptx_warning("Cannot load %s: %s", candidates[i],
+        ptx_warning("Cannot load %s: %s", candidate,
                     ptx_error_get_message(error));
         ptx_error_free(error);
     }
@@ -389,7 +378,7 @@ static bool blink_tick(void *user_data) {
     return true;   /* keep ticking */
 }
 
-int main(int argc, char *argv[]) {
+int ptx_main(int argc, char *argv[]) {
     CliOptions opts;
     int parsed = parse_args(argc, argv, &opts);
     if (parsed > 0) return 0;
@@ -418,6 +407,15 @@ int main(int argc, char *argv[]) {
     opts.serial.parity        = config.parity;
     opts.serial.hardware_flow = config.hardware_flow;
 
+#ifdef _WIN32
+    if (opts.serial_path || opts.info_path) {
+        fprintf(stderr, "ptx: serial ports are not supported on Windows yet\n");
+        g_config_serial_path = NULL;
+        ptx_config_free_values(&config);
+        ptx_config_finish();
+        return 2;
+    }
+#else
     if (opts.info_path) {
         int rc = probe_serial(opts.info_path, &opts.serial);
         g_config_serial_path = NULL;     /* owned by config, freed below */
@@ -425,6 +423,7 @@ int main(int argc, char *argv[]) {
         ptx_config_finish();
         return rc;
     }
+#endif
 
     TerminalApp app = { .running = true };
     /* DECTCEM starts visible; the reader's callbacks update it from the
@@ -434,8 +433,6 @@ int main(int argc, char *argv[]) {
     app.cols = config.cols > 0 ? config.cols : 80;
     app.scrollback_limit = config.scrollback;
     app.paste_newline = config.paste_newline;
-    app.pty_master = -1;
-    app.shell_pid = -1;
     app_mark_dirty(&app);
     app.vterm_lock = ptx_mutex_new();
     app.application = ptx_application_new("org.ptx.Ptx",
@@ -505,11 +502,14 @@ int main(int argc, char *argv[]) {
     bool attached = opts.serial_path
                         ? serial_attach(&app, opts.serial_path, &opts.serial,
                                         &error)
-                        : terminal_spawn(&app);
+                        : terminal_spawn(&app, &error);
     if (!attached) {
         if (opts.serial_path)
             ptx_warning("Cannot open serial port %s: %s", opts.serial_path,
-                        ptx_error_get_message(error));
+                        error ? ptx_error_get_message(error) : "unknown error");
+        else
+            ptx_warning("Cannot start shell: %s",
+                        error ? ptx_error_get_message(error) : "unknown error");
         ptx_error_free(error);
         shutdown_app(&app);
         return 1;
@@ -551,3 +551,9 @@ int main(int argc, char *argv[]) {
     shutdown_app(&app);
     return 0;
 }
+
+#ifndef _WIN32
+int main(int argc, char *argv[]) {
+    return ptx_main(argc, argv);
+}
+#endif

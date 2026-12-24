@@ -1,8 +1,13 @@
 # ptx on Windows 11 (x64)
 
-Status: **initial design — documentation only.** No Windows build files or
-Windows-specific code exist yet. This folder is the starting point for the
-port.
+Status: **implementation in progress** on branch `feature/windows-11-x64`.
+The CMake Windows build, vcpkg manifest/bootstrap, `PtxPty` abstraction,
+ConPTY + Windows PowerShell backend, Windows entry point, config/font/clipboard
+portability, and Windows test subset are implemented. A Debug and Release build
+with the portable MSVC 14.44 + Windows SDK 10.0.26100 toolchain succeeds and
+all 7 Windows tests pass, including `test_conpty`. Verification of the
+Visual Studio generator preset with a normally installed Build Tools instance
+is still pending (the official installer requires administrator elevation).
 
 ## Goal
 
@@ -57,15 +62,11 @@ Out of scope for the first milestone:
 | [build-system.md](build-system.md) | CMake CLI + Visual Studio generator, Build Tools requirements, `CMakeLists.txt` changes, in-repo vcpkg manifest/toolchain bootstrap, presets, generated `.sln`/`.vcxproj`, and CI. |
 | [porting-plan.md](porting-plan.md) | File-by-file portability audit, phased implementation plan, test matrix, manual acceptance checklist, and open review points. |
 
-## Planned directory layout
-
-Only the Markdown files above exist today. The rest is the proposed shape of
-the Windows port; build files, scripts, and Windows-only sources are added in
-later phases.
+## Directory layout
 
 ```
-CMakeLists.txt              # root: single build definition, extended with if(WIN32)
-CMakePresets.json           # planned windows-x64 configure/build/test presets
+CMakeLists.txt              # root: single build definition, with if(WIN32) branches
+CMakePresets.json           # windows-x64 configure/build/test presets
 
 ms-windows/
   README.md                 # this index
@@ -80,36 +81,39 @@ ms-windows/
     entry.c                 # wWinMain, console attach, UTF-8 argv -> ptx_main
     pty_conpty.c            # PtxPty implementation over ConPTY
     win32_compat.c/.h       # UTF-8 <-> UTF-16, env, paths, error text
+    serial_win32.c          # "serial not supported on Windows yet" stubs
 
   scripts/
     bootstrap-deps.ps1      # clone pinned vcpkg and bootstrap vcpkg.exe
     build.ps1               # CMake configure + build via Visual Studio generator
+    build-portable.ps1      # non-admin portable MSVC/SDK + Ninja fallback
     test.ps1                # run ctest for the Windows test subset
 
   .deps/                    # generated, gitignored (vcpkg checkout)
-  vcpkg_installed/          # generated, gitignored
-  build/                    # generated CMake tree, gitignored:
-                            #   ptx.sln, *.vcxproj, bin/<Config>/ptx.exe,
-                            #   bin/<Config>/vterm.dll, ...
+  vcpkg_installed/          # generated, gitignored (manifest install)
+  build*/                   # generated, gitignored CMake build trees
 ```
 
-Shared application code stays in `../src/`; the root `CMakeLists.txt` compiles
-it together with `ms-windows/src/` on Windows. `../libvterm/` is never modified.
-Generated `.sln`/`.vcxproj` files live under `ms-windows/build/` and are not
-committed.
+Shared application code stays in `../src/` (including the new platform-neutral
+`ptx_pty.h`, `ptx_platform.h`, POSIX backends, and `tests/test_conpty.c`); the
+root `CMakeLists.txt` compiles it together with `ms-windows/src/` on Windows.
+`../libvterm/` is never modified. Generated `.sln`/`.vcxproj` files live under
+`ms-windows/build/` and are not committed.
 
 ## Review points
-
-These are the decisions most worth confirming before implementation starts:
 
 1. **Build Tools baseline.** The default preset targets Visual Studio 2022
    Build Tools (`Visual Studio 17 2022`, toolset `v143`); Visual Studio 2026
    Build Tools (`Visual Studio 18 2026`, toolset `v145`) is supported via a
    matching preset and requires CMake 4.2+. Confirm which release is primary.
-2. **Shell override.** Default is Windows PowerShell with no fallback. An
-   optional `PTX_SHELL` override is proposed for tests and `pwsh.exe` users.
-3. **Shell exit.** For parity with POSIX, closing the shell leaves the ptx
+2. **Non-admin toolchain.** The official Build Tools installer requires
+   administrator elevation (UAC). The portable MSVC/SDK + Ninja path in
+   `build-portable.ps1` is implemented as the non-admin fallback; see
+   [build-system.md](build-system.md#non-admin--portable-toolchain-fallback).
+3. **Shell override.** Default is Windows PowerShell with no fallback; the
+   `PTX_SHELL` override is implemented for tests and `pwsh.exe` users.
+4. **Shell exit.** For parity with POSIX, closing the shell leaves the ptx
    window open showing the final screen; auto-closing the window is a separate
    product decision.
-4. **Serial.** Deferred for Windows v1 rather than ported to Win32 `DCB` in the
+5. **Serial.** Deferred for Windows v1 rather than ported to Win32 `DCB` in the
    first pass.

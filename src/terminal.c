@@ -1,32 +1,9 @@
-#define _POSIX_C_SOURCE 200809L   /* setenv, forkpty, ioctl */
-
 #include "terminal.h"
 #include "buffer.h"
 #include "scp.h"
 
-#include <errno.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-/*
- * forkpty() lives in <util.h> on macOS/BSD, but glibc (Linux) exposes it in
- * <pty.h> instead. POSIX does not standardise a pty header, so pick the right
- * one per platform.
- */
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
-#include <util.h>
-#elif defined(__linux__)
-#include <pty.h>
-#elif defined(__sun)
-#include <fcntl.h>
-#include <stdlib.h>
-#include <sys/types.h>
-#else
-#include <pty.h>        /* best-effort fallback for other libc implementations */
-#endif
 
 /* ------------------------------------------------------------------ */
 /* libvterm screen callbacks                                           */
@@ -122,7 +99,8 @@ VTermScreenCallbacks ptx_screen_callbacks = {
  * The reader is the single producer of terminal state. Each chunk it reads
  * passes through three stages, in order:
  *
- *   1. read    -- ptx_io_read() returns one chunk (NULL on EAGAIN/EOF);
+ *   1. read    -- ptx_pty_read() returns one chunk (DATA), no data yet
+ *                 (AGAIN), or end of session (EOF/ERROR);
  *   2. decode  -- ptx_scp_rewrite() normalises the stream into the dialect
  *                 libvterm understands (see src/scp.h);
  *   3. parse   -- vterm_input_write() updates the screen under vterm_lock.
@@ -141,14 +119,20 @@ static int pty_read_worker(void *data) {
 
     while (app->running) {
         /* 1. Read one chunk. */
-        void *bytes = ptx_io_read(app->pty_master, PTY_READ_SIZE);
-        if (!bytes) {
-            /* Nothing available (EAGAIN) or the child is gone; the helper
-             * returns NULL for both. A closed pty surfaces on the next write,
-             * so poll briefly rather than spin. */
+        void *bytes = NULL;
+        PtxError *error = NULL;
+        PtxPtyReadResult result = ptx_pty_read(app->pty, PTY_READ_SIZE,
+                                               &bytes, &error);
+        if (result == PTX_PTY_READ_AGAIN) {
             if (!app->running) break;
             ptx_usleep(4000);
             continue;
+        }
+        if (result != PTX_PTY_READ_DATA) {
+            if (result == PTX_PTY_READ_ERROR && error)
+                ptx_warning("PTY read failed: %s", ptx_error_get_message(error));
+            ptx_error_free(error);
+            break;
         }
 
         size_t size = 0;
@@ -199,45 +183,12 @@ PtxThread *terminal_start_reader(TerminalApp *app) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Spawn                                                               */
+/* Spawn / write / teardown                                            */
 /* ------------------------------------------------------------------ */
 
-static const char *const fallback_shells[] = {
-    "/bin/zsh", "/usr/bin/zsh",
-    "/bin/bash", "/usr/bin/bash",
-    "/bin/sh", NULL
-};
-
-static const char *pick_login_shell(void) {
-    const char *env_shell = getenv("SHELL");
-    if (env_shell && env_shell[0] == '/' && access(env_shell, X_OK) == 0)
-        return env_shell;
-    for (size_t i = 0; fallback_shells[i]; i++)
-        if (access(fallback_shells[i], X_OK) == 0)
-            return fallback_shells[i];
-    return NULL;
-}
-
-bool terminal_spawn(TerminalApp *app) {
-    struct winsize ws = {
-        .ws_row = (unsigned short)app->rows,
-        .ws_col = (unsigned short)app->cols,
-    };
-
-    const char *shell = pick_login_shell();
-
-    app->shell_pid = forkpty(&app->pty_master, NULL, NULL, &ws);
-    if (app->shell_pid < 0) return false;
-
-    if (app->shell_pid == 0) {
-        setenv("TERM", "xterm-256color", 1);
-        if (shell) execl(shell, shell, "-l", (char *)NULL);
-        execl("/bin/sh", "sh", (char *)NULL);
-        _exit(EXIT_FAILURE);
-    }
-
-    ptx_io_set_nonblocking(app->pty_master);
-
+bool terminal_spawn(TerminalApp *app, PtxError **error) {
+    app->pty = ptx_pty_spawn(app->rows, app->cols, error);
+    if (!app->pty) return false;
     return terminal_start_reader(app) != NULL;
 }
 
@@ -260,28 +211,23 @@ int ptx_traffic_tx(TerminalApp *app) {
 void terminal_write(TerminalApp *app, const char *buf, size_t len) {
     ptx_debug_bytes(app->serial_mode ? "serial" : "pty", "->", buf, len);
     ptx_debug_count_tx(app, len);
-    ptx_io_write_all(app->pty_master, buf, len);
+    ptx_pty_write(app->pty, buf, len);
 }
 
 void terminal_free(TerminalApp *app) {
-    ptx_io_close(app->pty_master);
-    app->pty_master = -1;
+    if (!app) return;
+    app->running = false;
+
+    if (app->pty)
+        ptx_pty_shutdown(app->pty);
 
     if (app->read_thread) {
-        app->running = false;
         ptx_thread_join(app->read_thread);
         app->read_thread = NULL;
     }
 
-    if (app->shell_pid > 0) {
-        kill(app->shell_pid, SIGKILL);
-        /* Non-blocking reap: a shell stuck in an uninterruptible sleep must
-         * not freeze application shutdown. */
-        for (int attempt = 0; attempt < 100; attempt++) {
-            pid_t reaped = waitpid(app->shell_pid, NULL, WNOHANG);
-            if (reaped == app->shell_pid || reaped < 0) break;
-            ptx_usleep(10 * 1000);
-        }
-        app->shell_pid = -1;
+    if (app->pty) {
+        ptx_pty_free(app->pty);
+        app->pty = NULL;
     }
 }

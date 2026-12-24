@@ -3,14 +3,14 @@
 
 #include "app.h"
 
-/* Fork the user's shell into a pty and start the reader thread. */
-bool terminal_spawn(TerminalApp *app);
+/* Spawn the platform shell session and start the reader thread. */
+bool terminal_spawn(TerminalApp *app, PtxError **error);
 
-/* Start the reader thread on app->pty_master, feeding app->vterm. Shared by
- * the shell backend (terminal_spawn) and the serial backend (serial_attach). */
+/* Start the reader thread on app->pty, feeding app->vterm. Shared by the shell
+ * backend (terminal_spawn) and the serial backend (serial_attach). */
 PtxThread *terminal_start_reader(TerminalApp *app);
 
-/* Write bytes to the child, handling partial writes and EAGAIN. */
+/* Write bytes to the child through app->pty. */
 void terminal_write(TerminalApp *app, const char *buf, size_t len);
 
 /* Traffic counters (atomic, safe from any thread). */
@@ -19,7 +19,7 @@ void ptx_debug_count_tx(TerminalApp *app, size_t n);
 int  ptx_traffic_rx(TerminalApp *app);
 int  ptx_traffic_tx(TerminalApp *app);
 
-/* Kill and reap the shell, stop the reader thread and close the pty. */
+/* Stop the shell, join the reader thread and release app->pty. */
 void terminal_free(TerminalApp *app);
 
 /* libvterm screen callbacks. Register with

@@ -169,7 +169,7 @@ paths work.
 | --- | --- |
 | Discovery order | System-wide `%ProgramData%\ptx\config` is read first as a base. The user layer is `--config PATH` (replaces discovery), else `%PTX_CONFIG%`, else `%APPDATA%\ptx\config`; user values override the system file. |
 | `~` expansion | Expand leading `~/` or `~\` using `%USERPROFILE%`. |
-| Known folders | Prefer `SHGetKnownFolderPath(FOLDERID_RoamingAppData)` / `FOLDERID_ProgramData` with environment-variable fallback. |
+| Known folders | `%APPDATA%` / `%ProgramData%` are resolved through the Win32 wide environment API (known-folder lookup can be added later); fallback semantics stay the same. |
 | Paths | UTF-8 internally; open files through a `ptx_fopen_utf8()` wrapper that converts to UTF-16 and calls `_wfopen`. |
 | Parser helpers | Replace `getline`/`fmemopen` with a small portable line reader over `FILE *` and memory strings; add portable `ptx_strdup`/`ptx_strndup`. `fmemopen` is only needed by `ptx_config_parse_string()` tests. |
 | Config format | Unchanged git-config grammar and keys. `[serial]` keys still parse; they are simply unused on Windows v1. |

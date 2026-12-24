@@ -112,6 +112,14 @@ path (`goto cleanup`) so every failure closes whatever was created.
    - `UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
      hpc, sizeof(hpc), NULL, NULL)`.
 4. **Create the shell process.**
+   - Zero a `STARTUPINFOEXW`, set `StartupInfo.cb = sizeof(si)`,
+     `StartupInfo.dwFlags = STARTF_USESTDHANDLES` with the three standard
+     handles left NULL, and `si.lpAttributeList = attrs`. The
+     `STARTF_USESTDHANDLES` flag is essential: without it, `CreateProcessW`
+     duplicates the host's standard handles into the console child, so the
+     shell bypasses the pseudoconsole and writes to the parent console (most
+     visible when ptx itself is launched from a terminal or has redirected
+     stdout/stderr).
    - `CreateProcessW(shell_path, mutable_cmdline, NULL, NULL, FALSE,
      EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
      env_block, NULL, &si.StartupInfo, &pi)`.

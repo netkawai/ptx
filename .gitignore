@@ -1,6 +1,11 @@
 # CMake build tree
 /build/
 
+# Windows build output / repo-local dependency toolchain
+/ms-windows/build*/
+/ms-windows/.deps/
+/ms-windows/vcpkg_installed/
+
 # Editor / OS noise
 .DS_Store
 *.o
