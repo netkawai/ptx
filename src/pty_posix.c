@@ -125,7 +125,11 @@ PtxPtyReadResult ptx_pty_read(PtxPty *pty, size_t max,
     }
 
     free(buf);
-    if (n == 0) return PTX_PTY_READ_EOF;
+    /* A non-blocking tty read can return 0 when no data is available (notably
+     * on macOS with VMIN=0/VTIME=0, which the serial backend sets). Treat it
+     * like EAGAIN so an idle session does not make the reader thread exit;
+     * teardown stops the loop through app->running. */
+    if (n == 0) return PTX_PTY_READ_AGAIN;
     if (errno == EAGAIN || errno == EWOULDBLOCK) return PTX_PTY_READ_AGAIN;
     if (error && !*error)
         *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, strerror(errno));
