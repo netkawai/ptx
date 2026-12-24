@@ -14,10 +14,11 @@ builds and architecture intact. The target is deliberately narrow:
 | OS / architecture | **Windows 11 x64 only.** No Windows 10, x86, or ARM64; no UWP/MSIX. |
 | PTY | Windows Pseudoconsole (**ConPTY**): `CreatePseudoConsole`, `ResizePseudoConsole`, `ClosePseudoConsole`. |
 | Default shell | **Windows PowerShell** (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), started with `-NoLogo`. Never default to `cmd.exe` / `%ComSpec%`. |
-| Build system | **MSBuild / Visual Studio** (`.sln` + `.vcxproj`, MSVC, C11). No CMake for ptx on Windows. |
-| Dependencies | SDL3 and SDL3_ttf fetched and built **inside this repo** via a vcpkg manifest bootstrapped into `ms-windows/.deps/`, pinned to a vcpkg baseline. No system SDL3 install. |
+| Build system | **CMake from the CLI** using the **Visual Studio generator** (`Visual Studio 17 2022` or `Visual Studio 18 2026`, `-A x64`) with **Visual Studio Build Tools** (MSVC + MSBuild). CMake generates `.sln`/`.vcxproj` files in `ms-windows/build/` for optional opening in full Visual Studio; no hand-maintained project files. |
+| IDE | Full Visual Studio is **not required**. Visual Studio Build Tools + CMake CLI is the primary workflow; the full suite can open the generated `ms-windows/build/ptx.sln` later. |
+| Dependencies | SDL3 and SDL3_ttf fetched and built **inside this repo** via vcpkg manifest mode (`ms-windows/vcpkg.json`), integrated through `CMAKE_TOOLCHAIN_FILE`; vcpkg is bootstrapped into `ms-windows/.deps/` at a pinned commit/baseline. No system SDL3 install. |
 | Dependency linkage | vcpkg triplet `x64-windows-static-md`: static SDL3 / SDL3_ttf / freetype, dynamic CRT (`/MD`, `/MDd`). |
-| libvterm | Stays vendored and unchanged; built as a separate `vterm.dll` by its own MSBuild project. |
+| libvterm | Stays vendored and unchanged; CMake builds it as a separate shared library (`vterm.dll` + `vterm.lib`); `WINDOWS_EXPORT_ALL_SYMBOLS` supplies the Windows exports without editing vendored code. |
 | Session layer | A small platform-neutral `PtxPty` abstraction; POSIX uses `forkpty`, Windows uses ConPTY. |
 | Process entry | `/SUBSYSTEM:WINDOWS` with our own `wWinMain` that attaches to a parent console for CLI output. |
 | Config location | `--config` > `%PTX_CONFIG%` > `%APPDATA%\ptx\config`; `%ProgramData%\ptx\config` is read first as the system-wide base. |
@@ -34,7 +35,9 @@ In scope for the first Windows milestone:
 - A working Windows PowerShell session hosted in ConPTY, with resize, Unicode
   text, Ctrl+C, paste, and clean teardown.
 - A headless test subset that runs on Windows, plus a ConPTY integration test.
-- Reproducible in-repo dependency bootstrap and MSBuild command-line/IDE build.
+- Reproducible in-repo dependency bootstrap and a CMake CLI build through Visual
+  Studio Build Tools; the generated `.sln`/`.vcxproj` can be opened in full
+  Visual Studio if installed.
 
 Out of scope for the first milestone:
 
@@ -51,7 +54,7 @@ Out of scope for the first milestone:
 | --- | --- |
 | [architecture.md](architecture.md) | Platform boundary, `PtxPty`, threads, entry point, paths/config/fonts/clipboard/input, and how the Windows pieces fit the existing toolkit layer. |
 | [conpty.md](conpty.md) | ConPTY session lifecycle, pipe and thread ownership, Windows PowerShell resolution and environment, resize, shutdown, and failure handling. |
-| [build-system.md](build-system.md) | MSBuild solution layout, MSVC settings, in-repo vcpkg manifest/bootstrap, dependency linkage, build commands, and CI. |
+| [build-system.md](build-system.md) | CMake CLI + Visual Studio generator, Build Tools requirements, `CMakeLists.txt` changes, in-repo vcpkg manifest/toolchain bootstrap, presets, generated `.sln`/`.vcxproj`, and CI. |
 | [porting-plan.md](porting-plan.md) | File-by-file portability audit, phased implementation plan, test matrix, manual acceptance checklist, and open review points. |
 
 ## Planned directory layout
@@ -61,6 +64,9 @@ the Windows port; build files, scripts, and Windows-only sources are added in
 later phases.
 
 ```
+CMakeLists.txt              # root: single build definition, extended with if(WIN32)
+CMakePresets.json           # planned windows-x64 configure/build/test presets
+
 ms-windows/
   README.md                 # this index
   architecture.md
@@ -68,15 +74,7 @@ ms-windows/
   build-system.md
   porting-plan.md
 
-  Directory.Build.props     # MSBuild settings + vcpkg.props import
-  Directory.Build.targets   # vcpkg.targets import + post-build rules
-  ptx.sln                   # Debug|x64 and Release|x64 only
   vcpkg.json                # SDL3 + SDL3_ttf manifest, pinned baseline
-
-  ptx/ptx.vcxproj           # ptx.exe (GUI subsystem)
-  vterm/vterm.vcxproj       # vterm.dll + vterm.lib
-  vterm/vterm.def           # exports for the unchanged vendored libvterm
-  tests/*.vcxproj           # console-subsystem test executables
 
   src/                      # Windows-only code (may include <windows.h>)
     entry.c                 # wWinMain, console attach, UTF-8 argv -> ptx_main
@@ -84,35 +82,34 @@ ms-windows/
     win32_compat.c/.h       # UTF-8 <-> UTF-16, env, paths, error text
 
   scripts/
-    bootstrap-deps.ps1      # clone pinned vcpkg, bootstrap, install manifest
-    build.ps1               # locate MSBuild and build the solution
-    test.ps1                # run the Windows test subset
+    bootstrap-deps.ps1      # clone pinned vcpkg and bootstrap vcpkg.exe
+    build.ps1               # CMake configure + build via Visual Studio generator
+    test.ps1                # run ctest for the Windows test subset
 
   .deps/                    # generated, gitignored (vcpkg checkout)
   vcpkg_installed/          # generated, gitignored
-  build/                    # generated, gitignored
+  build/                    # generated CMake tree, gitignored:
+                            #   ptx.sln, *.vcxproj, bin/<Config>/ptx.exe,
+                            #   bin/<Config>/vterm.dll, ...
 ```
 
-Shared application code stays in `../src/`; the Windows project compiles it
-together with `ms-windows/src/`. `../libvterm/` is never modified.
+Shared application code stays in `../src/`; the root `CMakeLists.txt` compiles
+it together with `ms-windows/src/` on Windows. `../libvterm/` is never modified.
+Generated `.sln`/`.vcxproj` files live under `ms-windows/build/` and are not
+committed.
 
 ## Review points
 
 These are the decisions most worth confirming before implementation starts:
 
-1. **vcpkg and CMake.** ptx itself uses MSBuild only and has no Windows
-   `CMakeLists.txt`. vcpkg's SDL3/SDL3_ttf ports use CMake internally to build
-   those dependency ports. If "no CMake" must also cover dependency ports, the
-   alternative is a hand-maintained prebuilt SDK or a custom dependency build;
-   see [build-system.md](build-system.md).
-2. **`vterm.dll` vs static `vterm.lib`.** The design keeps libvterm as a shared
-   library (matching the repo's stated convention) with a checked-in export
-   list. A static `vterm.lib` on Windows would remove the `.def` maintenance
-   and the DLL copy step.
-3. **Shell override.** Default is Windows PowerShell with no fallback. An
+1. **Build Tools baseline.** The default preset targets Visual Studio 2022
+   Build Tools (`Visual Studio 17 2022`, toolset `v143`); Visual Studio 2026
+   Build Tools (`Visual Studio 18 2026`, toolset `v145`) is supported via a
+   matching preset and requires CMake 4.2+. Confirm which release is primary.
+2. **Shell override.** Default is Windows PowerShell with no fallback. An
    optional `PTX_SHELL` override is proposed for tests and `pwsh.exe` users.
-4. **Shell exit.** For parity with POSIX, closing the shell leaves the ptx
+3. **Shell exit.** For parity with POSIX, closing the shell leaves the ptx
    window open showing the final screen; auto-closing the window is a separate
    product decision.
-5. **Serial.** Deferred for Windows v1 rather than ported to Win32 `DCB` in the
+4. **Serial.** Deferred for Windows v1 rather than ported to Win32 `DCB` in the
    first pass.

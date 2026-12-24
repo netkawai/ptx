@@ -21,9 +21,11 @@ design in [architecture.md](architecture.md), [conpty.md](conpty.md), and
 | `src/input.c` | Portable; keyboard mapping is byte/VT based. | Verify AltGr/Ctrl+Alt, IME text, Ctrl+Shift+C/V; consider Ctrl+V paste for Windows. No Win32 API needed here. |
 | `src/buffer.c`, `cell.c`, `render.c`, `boxdraw.c`, `scp.c`, `strutil.c`, widgets (`adjustment.*`, `range.*`, `scrollbar.*`, `orientable.*`, `ptx_draw.*`) | Pure C11/SDL; check for `strdup`/POSIX-only calls during compilation. | Expected to compile unchanged; add `ptx_strdup` where needed. |
 | `src/menu.c` | Uses app/toolkit APIs only. | Compile unchanged. |
-| `libvterm/` | Pure C99, no POSIX includes found; CMake builds a shared library. | Do not edit. Add `ms-windows/vterm/vterm.vcxproj` + `vterm.def` to build `vterm.dll`/`vterm.lib`. |
+| `libvterm/` | Pure C99, no POSIX includes found; CMake builds a shared library. | Do not edit. Set `WINDOWS_EXPORT_ALL_SYMBOLS ON` on the `vterm` target on Windows so CMake produces `vterm.dll`/`vterm.lib` without a `.def` file. |
 | `tests/*` | Many tests are POSIX-PTY or Linux-font-path specific. | Port the headless subset; add Windows font resolver to `test_blink`; add `test_conpty`; exclude POSIX PTY tests on Windows. |
-| `CMakeLists.txt`, `build-ptx.sh` | POSIX build. | Leave working for Linux/macOS; no Windows CMake project is added. |
+| `CMakeLists.txt` | Single cross-platform build definition; currently requires `PkgConfig` and links POSIX `m`/`util` pieces. | Extend with `if(WIN32)` branches (vcpkg `CONFIG` packages, Windows sources, `WIN32_EXECUTABLE`, `WINDOWS_EXPORT_ALL_SYMBOLS`, x64 guard, output dirs, conditional tests). Keep Linux/macOS behavior unchanged. |
+| `CMakePresets.json` (new, repo root) | No presets yet. | Add `windows-x64` configure preset (Visual Studio generator, `-A x64`, vcpkg toolchain/manifest/triplet/installed dir) and Debug/Release build/test presets; VS 2026 variant uses `Visual Studio 18 2026` + CMake 4.2+. |
+| `build-ptx.sh` | POSIX CMake wrapper. | Leave unchanged for Linux/macOS; Windows uses `ms-windows/scripts/build.ps1` or `cmake --preset windows-x64`. |
 
 ## Compatibility helpers to add
 
@@ -47,15 +49,24 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 - Markdown design for target, ConPTY, build system, and porting plan.
 - Exit criteria: review decisions in [README.md](README.md) are confirmed.
 
-### Phase 1 — MSBuild skeleton and dependency bootstrap
+### Phase 1 — CMake Windows build skeleton and dependency bootstrap
 
-- Add `ms-windows/vcpkg.json`, `Directory.Build.props/.targets`, `ptx.sln`,
-  `vterm/vterm.vcxproj` + `vterm.def`, and `scripts/bootstrap-deps.ps1`.
+- Add `ms-windows/vcpkg.json`, `CMakePresets.json` (`windows-x64` preset), and
+  `scripts/bootstrap-deps.ps1`, `scripts/build.ps1`, `scripts/test.ps1`.
+- Extend the root `CMakeLists.txt` with `if(WIN32)`: Windows x64 guard,
+  `find_package(SDL3 CONFIG REQUIRED)` / `find_package(SDL3_ttf CONFIG REQUIRED)`,
+  `WINDOWS_EXPORT_ALL_SYMBOLS ON` for `vterm`, and a shared runtime output
+  directory. Move `find_package(PkgConfig REQUIRED)` into the non-Windows
+  branch.
+- Configure with the Visual Studio generator (`Visual Studio 17 2022`, `-A x64`
+  via the preset) so CMake generates `ms-windows/build/ptx.sln` and
+  `.vcxproj` files; vcpkg installs SDL3/SDL3_ttf into
+  `ms-windows/vcpkg_installed/` through the toolchain.
 - Build `vterm.dll` + `vterm.lib` from unmodified vendored libvterm.
-- Verify SDL3/SDL3_ttf headers and static libs are installed by vcpkg into
-  `ms-windows/vcpkg_installed/x64-windows-static-md/`.
-- Exit criteria: `vterm.dll` links, and a minimal MSBuild test executable can
-  include SDL3/SDL3_ttf and call `SDL_GetVersion()`.
+- Exit criteria: `cmake --preset windows-x64` and `cmake --build` succeed with
+  Visual Studio Build Tools; `ms-windows/build/ptx.sln` exists; `vterm.dll`
+  links; a minimal test target includes SDL3/SDL3_ttf and calls
+  `SDL_GetVersion()`.
 
 ### Phase 2 — Source portability, entry point, and SDL window
 
@@ -64,7 +75,9 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 - Move POSIX fd helpers out of `shim.c`; add compat helpers for strings/config;
   guard serial out on Windows.
 - Add `ms-windows/src/entry.c` (`wWinMain`, console attach, UTF-8 argv),
-  `win32_compat.c`, Windows config/font discovery, and `ptx.vcxproj`.
+  `win32_compat.c`, Windows config/font discovery, and the Windows source
+  branch in `CMakeLists.txt` (`WIN32_EXECUTABLE TRUE` for the generated
+  `ptx.vcxproj`).
 - Build `ptx.exe` against a temporary stub session backend (returns no data)
   to verify SDL init, window creation, font loading, and rendering; the stub is
   replaced by ConPTY in Phase 3.
@@ -96,7 +109,8 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 
 ### Phase 5 — CI and documentation
 
-- Add Windows 11 x64 CI job (bootstrap, build Debug/Release, test, smoke).
+- Add Windows 11 x64 CI job (bootstrap vcpkg, `cmake --preset windows-x64`,
+  build Debug/Release, run `ctest -C <Config>`, smoke-launch `ptx.exe`).
 - Add `.gitignore` entries for `ms-windows/.deps/`,
   `ms-windows/vcpkg_installed/`, `ms-windows/build/`.
 - Update root `AGENTS.md` / docs to describe the Windows build and platform
@@ -117,13 +131,20 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 | `test_serial` | No | POSIX `termios`/PTY. Deferred with serial backend. |
 | `test_uart_echo` | No | QEMU/PTY serial harness. |
 
-`scripts/test.ps1` runs each built test executable, checks the exit code, and
-prints a summary. Tests use `/SUBSYSTEM:CONSOLE` so output is captured in CI.
+`scripts/test.ps1` wraps `ctest` (`ctest --preset windows-x64-test-release` or
+`ctest --test-dir ms-windows/build -C <Config> --output-on-failure`) and prints
+a summary. Test targets are console-subsystem executables so `ctest` captures
+their output in CI.
 
 ## Manual acceptance checklist
 
 - [ ] `ms-windows/scripts/build.ps1 -Configuration Debug` and `Release` both
-      succeed from a clean checkout after `bootstrap-deps.ps1`.
+      succeed from a clean checkout after `bootstrap-deps.ps1` (CMake configure
+      uses the Visual Studio generator and Build Tools; no full Visual Studio
+      IDE required).
+- [ ] `ms-windows/build/ptx.sln` and generated `.vcxproj` files exist and open
+      cleanly in full Visual Studio if installed (they are build output, not
+      tracked).
 - [ ] Launching `ptx.exe` from Explorer shows only the ptx window (no extra
       console window).
 - [ ] Launching `ptx.exe --help` from `cmd.exe` and PowerShell prints help to
@@ -151,8 +172,8 @@ prints a summary. Tests use `/SUBSYSTEM:CONSOLE` so output is captured in CI.
 
 | Item | Risk / decision needed |
 | --- | --- |
-| vcpkg uses CMake internally | ptx is MSBuild-only, but dependency ports are built by vcpkg's CMake-based port machinery. Confirm this satisfies "no CMake"; otherwise choose a prebuilt/custom dependency path (see [build-system.md](build-system.md)). |
-| `vterm.dll` export list | `vterm.def` must stay in sync with public symbols used by ptx. Alternative: static `vterm.lib` on Windows. |
+| Build Tools / generator version | Default preset targets VS 2022 Build Tools (`Visual Studio 17 2022`, `v143`). VS 2026 Build Tools (`Visual Studio 18 2026`, `v145`) needs CMake 4.2+ and a matching preset. Confirm which Build Tools release is primary. |
+| `vterm.dll` exports | CMake's `WINDOWS_EXPORT_ALL_SYMBOLS` exports all global symbols from libvterm, which may include symbols ptx does not use. Verify the public API links cleanly; a `.def` or static `vterm.lib` remains a fallback if export hygiene matters. |
 | ConPTY shutdown deadlocks | `ClosePseudoConsole` behavior differs between pre-24H2 (waits) and 24H2+ (returns immediately). The reader must keep draining while shutdown runs; stress-test with live shell, large output, and full-screen TUIs. |
 | Console attach | `/SUBSYSTEM:WINDOWS` + `AttachConsole` gives no extra window from Explorer and CLI output from a terminal. Verify output redirection and non-ASCII console messages. |
 | Input edge cases | AltGr/Ctrl+Alt, IME composition, `PtxEvent.text[32]` truncation, and Windows paste shortcuts need real-layout testing. |
