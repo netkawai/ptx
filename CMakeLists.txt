@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
+
+# ptx targets macOS 11.0+ when built on/for macOS. Preserve an explicit
+# -DCMAKE_OSX_DEPLOYMENT_TARGET=... from the caller.
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version" FORCE)
+endif()
+
 project(ptx VERSION 0.1.0 LANGUAGES C)
+
+if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version" FORCE)
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -18,13 +29,41 @@ if(WIN32)
   endif()
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+endif()
 
+# Text backend selection:
+#   auto     -> coretext on macOS, sdl3_ttf elsewhere
+#   coretext -> native macOS CoreText/CoreGraphics/CoreFoundation (no SDL3_ttf)
+#   sdl3_ttf -> SDL3_ttf (required on Linux/Windows; optional macOS fallback)
+set(PTX_TEXT_BACKEND "auto" CACHE STRING
+    "Text backend: auto, coretext, or sdl3_ttf")
+set_property(CACHE PTX_TEXT_BACKEND PROPERTY STRINGS auto coretext sdl3_ttf)
+
+if(PTX_TEXT_BACKEND STREQUAL "auto")
+  if(APPLE)
+    set(PTX_TEXT_BACKEND_RESOLVED "coretext")
+  else()
+    set(PTX_TEXT_BACKEND_RESOLVED "sdl3_ttf")
+  endif()
+else()
+  set(PTX_TEXT_BACKEND_RESOLVED "${PTX_TEXT_BACKEND}")
+endif()
+if(PTX_TEXT_BACKEND_RESOLVED STREQUAL "coretext" AND NOT APPLE)
+  message(FATAL_ERROR "PTX_TEXT_BACKEND=coretext is only supported on macOS")
+endif()
+if(NOT PTX_TEXT_BACKEND_RESOLVED MATCHES "^(coretext|sdl3_ttf)$")
+  message(FATAL_ERROR "Unsupported PTX_TEXT_BACKEND: ${PTX_TEXT_BACKEND}")
+endif()
+message(STATUS "ptx text backend: ${PTX_TEXT_BACKEND_RESOLVED}")
+
+if(WIN32)
   # Dependencies come from the repo-local vcpkg manifest via
   # CMAKE_TOOLCHAIN_FILE (see ms-windows/build-system.md).
   find_package(SDL3 CONFIG REQUIRED)
   set(PTX_SDL3 SDL3::SDL3)
   find_package(SDL3_ttf CONFIG REQUIRED)
-  set(PTX_SDL3_TTF SDL3_ttf::SDL3_ttf)
+  set(PTX_TEXT_SOURCES src/text_sdlttf.c)
+  set(PTX_TEXT_LIBS SDL3_ttf::SDL3_ttf)
 else()
   find_package(PkgConfig REQUIRED)
   find_package(SDL3 CONFIG QUIET)
@@ -35,12 +74,29 @@ else()
     set(PTX_SDL3 PkgConfig::SDL3)
   endif()
 
-  find_package(SDL3_ttf CONFIG QUIET)
-  if(SDL3_ttf_FOUND)
-    set(PTX_SDL3_TTF SDL3_ttf::SDL3_ttf)
+  if(PTX_TEXT_BACKEND_RESOLVED STREQUAL "coretext")
+    find_library(CORETEXT_FRAMEWORK CoreText)
+    find_library(COREGRAPHICS_FRAMEWORK CoreGraphics)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation)
+    if(NOT CORETEXT_FRAMEWORK OR NOT COREGRAPHICS_FRAMEWORK OR
+       NOT COREFOUNDATION_FRAMEWORK)
+      message(FATAL_ERROR
+        "CoreText/CoreGraphics/CoreFoundation frameworks are required")
+    endif()
+    set(PTX_TEXT_SOURCES macos/src/text_coretext.c)
+    set(PTX_TEXT_LIBS
+      ${CORETEXT_FRAMEWORK}
+      ${COREGRAPHICS_FRAMEWORK}
+      ${COREFOUNDATION_FRAMEWORK})
   else()
-    pkg_check_modules(SDL3_TTF REQUIRED IMPORTED_TARGET sdl3-ttf)
-    set(PTX_SDL3_TTF PkgConfig::SDL3_TTF)
+    find_package(SDL3_ttf CONFIG QUIET)
+    if(SDL3_ttf_FOUND)
+      set(PTX_TEXT_LIBS SDL3_ttf::SDL3_ttf)
+    else()
+      pkg_check_modules(SDL3_TTF REQUIRED IMPORTED_TARGET sdl3-ttf)
+      set(PTX_TEXT_LIBS PkgConfig::SDL3_TTF)
+    endif()
+    set(PTX_TEXT_SOURCES src/text_sdlttf.c)
   endif()
 endif()
 
@@ -60,6 +116,11 @@ function(ptx_configure_target target)
     endif()
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  endif()
+  if(PTX_TEXT_BACKEND_RESOLVED STREQUAL "coretext")
+    target_compile_definitions(${target} PRIVATE PTX_TEXT_BACKEND_CORETEXT=1)
+  else()
+    target_compile_definitions(${target} PRIVATE PTX_TEXT_BACKEND_SDL3_TTF=1)
   endif()
 endfunction()
 
@@ -112,13 +173,13 @@ else()
   )
 endif()
 
-add_executable(ptx ${PTX_SHARED_SOURCES} ${PTX_PLATFORM_SOURCES})
+add_executable(ptx ${PTX_SHARED_SOURCES} ${PTX_PLATFORM_SOURCES} ${PTX_TEXT_SOURCES})
 target_include_directories(ptx PRIVATE src)
 ptx_configure_target(ptx)
 
 target_link_libraries(ptx PRIVATE
   ${PTX_SDL3}
-  ${PTX_SDL3_TTF}
+  ${PTX_TEXT_LIBS}
   vterm
   Threads::Threads
 )
@@ -171,11 +232,12 @@ add_executable(test_widgets
   src/scrollbar.c
   src/ptx_draw.c
   src/shim.c
+  ${PTX_TEXT_SOURCES}
   ${PTX_TEST_PLATFORM_COMPAT}
 )
 target_include_directories(test_widgets PRIVATE src)
 ptx_configure_target(test_widgets)
-target_link_libraries(test_widgets PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} ${PTX_TEST_SYSTEM_LIBS})
+target_link_libraries(test_widgets PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} ${PTX_TEST_SYSTEM_LIBS})
 add_test(NAME widgets COMMAND test_widgets)
 
 # Scrollbar pixel-level rendering: the slider must actually paint, be
@@ -189,11 +251,12 @@ add_executable(test_scrollbar
   src/scrollbar.c
   src/ptx_draw.c
   src/shim.c
+  ${PTX_TEXT_SOURCES}
   ${PTX_TEST_PLATFORM_COMPAT}
 )
 target_include_directories(test_scrollbar PRIVATE src)
 ptx_configure_target(test_scrollbar)
-target_link_libraries(test_scrollbar PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} ${PTX_TEST_SYSTEM_LIBS})
+target_link_libraries(test_scrollbar PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} ${PTX_TEST_SYSTEM_LIBS})
 add_test(NAME scrollbar COMMAND test_scrollbar)
 
 add_executable(test_boxdraw
@@ -201,12 +264,25 @@ add_executable(test_boxdraw
   src/boxdraw.c
   src/ptx_draw.c
   src/shim.c
+  ${PTX_TEXT_SOURCES}
   ${PTX_TEST_PLATFORM_COMPAT}
 )
 target_include_directories(test_boxdraw PRIVATE src)
 ptx_configure_target(test_boxdraw)
-target_link_libraries(test_boxdraw PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} ${PTX_TEST_SYSTEM_LIBS})
+target_link_libraries(test_boxdraw PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} ${PTX_TEST_SYSTEM_LIBS})
 add_test(NAME boxdraw COMMAND test_boxdraw)
+
+add_executable(test_text
+  tests/test_text.c
+  src/ptx_draw.c
+  src/shim.c
+  ${PTX_TEXT_SOURCES}
+  ${PTX_TEST_PLATFORM_COMPAT}
+)
+target_include_directories(test_text PRIVATE src)
+ptx_configure_target(test_text)
+target_link_libraries(test_text PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} ${PTX_TEST_SYSTEM_LIBS})
+add_test(NAME text COMMAND test_text)
 
 if(WIN32)
   # git-config-format reader: grammar, errors, and typed [ptx]/[serial] keys.
@@ -215,12 +291,13 @@ if(WIN32)
     src/config.c
     src/serial_common.c
     src/shim.c
+    ${PTX_TEXT_SOURCES}
     ms-windows/src/serial_win32.c
     ms-windows/src/win32_compat.c
   )
   target_include_directories(test_config PRIVATE src)
   ptx_configure_target(test_config)
-  target_link_libraries(test_config PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} vterm ${PTX_TEST_SYSTEM_LIBS})
+  target_link_libraries(test_config PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} vterm ${PTX_TEST_SYSTEM_LIBS})
   file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/test_config.ini CONTENT
 "[ptx]
     scrollback = 12345
@@ -247,11 +324,12 @@ if(WIN32)
     src/range.c
     src/ptx_draw.c
     src/shim.c
+    ${PTX_TEXT_SOURCES}
     ${PTX_TEST_PLATFORM_SESSION}
   )
   target_include_directories(test_conpty PRIVATE src)
   ptx_configure_target(test_conpty)
-  target_link_libraries(test_conpty PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  target_link_libraries(test_conpty PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
     vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
   add_test(NAME conpty COMMAND test_conpty)
 else()
@@ -272,10 +350,11 @@ else()
     src/range.c
     src/ptx_draw.c
     src/shim.c
+    ${PTX_TEXT_SOURCES}
   )
   target_include_directories(test_config PRIVATE src)
   ptx_configure_target(test_config)
-  target_link_libraries(test_config PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF} vterm ${PTX_TEST_SYSTEM_LIBS})
+  target_link_libraries(test_config PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} vterm ${PTX_TEST_SYSTEM_LIBS})
   file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/test_config.ini CONTENT
 "[ptx]
     scrollback = 12345
@@ -312,10 +391,11 @@ if(NOT WIN32)
     src/range.c
     src/ptx_draw.c
     src/shim.c
+    ${PTX_TEXT_SOURCES}
   )
   target_include_directories(test_serial PRIVATE src)
   ptx_configure_target(test_serial)
-  target_link_libraries(test_serial PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  target_link_libraries(test_serial PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
     vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
   add_test(NAME serial COMMAND test_serial)
 
@@ -338,10 +418,11 @@ if(NOT WIN32)
     src/range.c
     src/ptx_draw.c
     src/shim.c
+    ${PTX_TEXT_SOURCES}
   )
   target_include_directories(test_uart_echo PRIVATE src)
   ptx_configure_target(test_uart_echo)
-  target_link_libraries(test_uart_echo PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  target_link_libraries(test_uart_echo PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
     vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
 
   # Cursor-visibility (DECTCEM) and bare "CSI s" (SCP) regressions: a real PTY
@@ -363,10 +444,11 @@ if(NOT WIN32)
     src/range.c
     src/ptx_draw.c
     src/shim.c
+    ${PTX_TEXT_SOURCES}
   )
   target_include_directories(test_cursor PRIVATE src)
   ptx_configure_target(test_cursor)
-  target_link_libraries(test_cursor PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+  target_link_libraries(test_cursor PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
     vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
   add_test(NAME cursor COMMAND test_cursor)
 endif()
@@ -391,11 +473,12 @@ add_executable(test_blink
   src/scrollbar.c
   src/ptx_draw.c
   src/shim.c
+  ${PTX_TEXT_SOURCES}
   ${PTX_TEST_PLATFORM_SESSION}
 )
 target_include_directories(test_blink PRIVATE src)
 ptx_configure_target(test_blink)
-target_link_libraries(test_blink PRIVATE ${PTX_SDL3} ${PTX_SDL3_TTF}
+target_link_libraries(test_blink PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
   vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
 add_test(NAME blink COMMAND test_blink)
 

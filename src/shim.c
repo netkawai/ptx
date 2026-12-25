@@ -1,10 +1,13 @@
 /*
- * ptx toolkit backend.
+ * ptx toolkit backend: SDL3 windowing, renderer, and scenes.
  *
- * This is the only file in ptx that includes the vendor headers. It
- * implements every ptx_* function declared in ptx.h, so high-level code is
- * written against GTK4/libadwaita semantics and the backend can be replaced
- * by changing this file alone. *
+ * High-level code is written against GTK4/libadwaita semantics. Text/font
+ * calls (ptx_text_*, ptx_font_*, ptx_layout_*) are implemented by the
+ * selected text backend: macos/src/text_coretext.c (macOS default, native
+ * CoreText/CoreGraphics) or src/text_sdlttf.c (Linux/Windows and macOS
+ * fallback). This file is the only SDL3 backend file besides the selected
+ * text backend.
+ *
  * Each ptx_* function maps one-to-one onto the upstream call it ports, so a
  * future swap to the real libraries is mechanical:
  *
@@ -27,9 +30,9 @@
 
 #include "ptx.h"
 #include "ptx_platform.h"
+#include "text_backend.h"
 
 #include <SDL3/SDL.h>
-#include <SDL3_ttf/SDL_ttf.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -111,110 +114,6 @@ bool ptx_rect_contains_point(const PtxRect *rect, float x, float y) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Fonts and layouts (Pango)                                           */
-/* ------------------------------------------------------------------ */
-
-/* The engine layouts are measured against; also used to draw text nodes. */
-static TTF_TextEngine *g_text_engine;
-static bool            g_text_ready;
-
-struct PtxLayout {
-    TTF_Font *font;
-    char     *text;
-    int       length;
-    int       width, height;
-};
-
-bool ptx_text_init(PtxError **error) {
-    if (g_text_ready) return true;
-    if (!TTF_Init()) {
-        set_error(error, PTX_ERROR_DOMAIN_FONT, SDL_GetError());
-        return false;
-    }
-    g_text_ready = true;
-    return true;
-}
-
-void ptx_text_shutdown(void) {
-    if (g_text_engine) {
-        TTF_DestroyRendererTextEngine(g_text_engine);
-        g_text_engine = NULL;
-    }
-    if (g_text_ready) {
-        TTF_Quit();
-        g_text_ready = false;
-    }
-}
-
-/* Installed by ptx_application_add_window() once the renderer exists. */
-static void text_engine_install(TTF_TextEngine *engine) {
-    g_text_engine = engine;
-}
-
-void *ptx_font_new(const char *font_file, float size, PtxError **error) {
-    if (!g_text_engine) {
-        set_error(error, PTX_ERROR_DOMAIN_FONT,
-                  "No application renderer to shape text with");
-        return NULL;
-    }
-    TTF_Font *font = TTF_OpenFont(font_file, size);
-    if (!font) {
-        set_error(error, PTX_ERROR_DOMAIN_FONT, SDL_GetError());
-        return NULL;
-    }
-    return font;
-}
-
-void ptx_font_free(void *font) {
-    if (font) TTF_CloseFont((TTF_Font *)font);
-}
-
-static void layout_measure(PtxLayout *layout) {
-    TTF_GetStringSize(layout->font, layout->text, 0,
-                      &layout->width, &layout->height);
-}
-
-PtxLayout *ptx_text_get_layout(const char *text, int length, void *font) {
-    if (!text || !font || !g_text_engine) return NULL;
-    if (length < 0) length = (int)strlen(text);
-
-    PtxLayout *layout = calloc(1, sizeof(*layout));
-    if (!layout) return NULL;
-    layout->text = malloc((size_t)length + 1);
-    if (!layout->text) { free(layout); return NULL; }
-    memcpy(layout->text, text, (size_t)length);
-    layout->text[length] = '\0';
-    layout->length = length;
-    layout->font = font;
-    layout_measure(layout);
-    return layout;
-}
-
-void ptx_layout_set_text(PtxLayout *layout, const char *text, int length) {
-    if (!layout || !text) return;
-    if (length < 0) length = (int)strlen(text);
-    char *copy = malloc((size_t)length + 1);
-    if (!copy) return;
-    memcpy(copy, text, (size_t)length);
-    copy[length] = '\0';
-    free(layout->text);
-    layout->text = copy;
-    layout->length = length;
-    layout_measure(layout);
-}
-
-void ptx_layout_get_pixel_size(PtxLayout *layout, int *width, int *height) {
-    if (width) *width = layout ? layout->width : 0;
-    if (height) *height = layout ? layout->height : 0;
-}
-
-void ptx_layout_free(PtxLayout *layout) {
-    if (!layout) return;
-    free(layout->text);
-    free(layout);
-}
-
-/* ------------------------------------------------------------------ */
 /* PtxScene (GtkSnapshot / GskRenderNode)                              */
 /* ------------------------------------------------------------------ */
 
@@ -229,8 +128,7 @@ typedef struct {
     PtxRect    bounds;      /* colour and border */
     PtxColor   color;
     float      width;       /* border */
-    TTF_Font  *font;        /* text */
-    char      *text;        /* text, owned */
+    PtxLayout *layout;      /* text, refcounted */
     float      x, y;        /* text origin */
 } PtxCmd;
 
@@ -245,7 +143,6 @@ struct PtxScene {
     bool            gpu;
     SDL_Renderer   *renderer;   /* CPU scenes only, owned */
     SDL_Surface    *surface;    /* CPU scenes only, owned */
-    TTF_TextEngine *engine;     /* CPU scenes only, owned */
     int             width, height;
 
     PtxPush        *stack;
@@ -278,13 +175,19 @@ PtxScene *ptx_scene_cpu_new(int width, int height, PtxError **error) {
     scene->surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32);
     scene->renderer = scene->surface
                           ? SDL_CreateSoftwareRenderer(scene->surface) : NULL;
-    scene->engine = scene->renderer
-                        ? TTF_CreateRendererTextEngine(scene->renderer) : NULL;
-    if (!scene->surface || !scene->renderer || !scene->engine) {
+    if (!scene->surface || !scene->renderer) {
         set_error(error, PTX_ERROR_DOMAIN_RENDERER, SDL_GetError());
-        if (scene->engine) TTF_DestroyRendererTextEngine(scene->engine);
         if (scene->renderer) SDL_DestroyRenderer(scene->renderer);
         if (scene->surface) SDL_DestroySurface(scene->surface);
+        free(scene);
+        return NULL;
+    }
+    if (!ptx_text_backend_attach_renderer(scene->renderer, error)) {
+        if (!error || !*error)
+            set_error(error, PTX_ERROR_DOMAIN_FONT,
+                      "Cannot attach the scene text backend");
+        SDL_DestroyRenderer(scene->renderer);
+        SDL_DestroySurface(scene->surface);
         free(scene);
         return NULL;
     }
@@ -300,9 +203,13 @@ static void scene_fail(PtxScene *scene, const char *message) {
 
 void ptx_scene_free(PtxScene *scene) {
     if (!scene) return;
-    for (size_t i = 0; i < scene->n_cmds; i++) free(scene->cmds[i].text);
-    if (scene->engine) TTF_DestroyRendererTextEngine(scene->engine);
-    if (scene->renderer) SDL_DestroyRenderer(scene->renderer);
+    for (size_t i = 0; i < scene->n_cmds; i++)
+        if (scene->cmds[i].kind == PTX_CMD_TEXT)
+            ptx_layout_free(scene->cmds[i].layout);
+    if (scene->renderer) {
+        ptx_text_backend_detach_renderer(scene->renderer);
+        SDL_DestroyRenderer(scene->renderer);
+    }
     if (scene->surface) SDL_DestroySurface(scene->surface);
     free(scene->stack);
     free(scene->cmds);
@@ -406,22 +313,7 @@ static void fill_rounded(SDL_Renderer *renderer, SDL_FRect rect, float radius) {
     }
 }
 
-/* Draws one recorded text node with the given engine. */
-static void draw_text_cmd(TTF_TextEngine *engine, const PtxCmd *cmd) {
-    if (!engine) return;
-    TTF_Text *text = TTF_CreateText(engine, cmd->font, cmd->text, 0);
-    if (!text) return;
-    TTF_SetTextColor(text,
-                     (Uint8)(cmd->color.red * 255.0f + 0.5f),
-                     (Uint8)(cmd->color.green * 255.0f + 0.5f),
-                     (Uint8)(cmd->color.blue * 255.0f + 0.5f),
-                     (Uint8)(cmd->color.alpha * 255.0f + 0.5f));
-    TTF_DrawRendererText(text, cmd->x, cmd->y);
-    TTF_DestroyText(text);
-}
-
-static void draw_scene(SDL_Renderer *renderer, TTF_TextEngine *engine,
-                       const PtxScene *scene) {
+static void draw_scene(SDL_Renderer *renderer, const PtxScene *scene) {
     for (size_t i = 0; i < scene->n_cmds; i++) {
         const PtxCmd *cmd = &scene->cmds[i];
         switch (cmd->kind) {
@@ -450,43 +342,11 @@ static void draw_scene(SDL_Renderer *renderer, TTF_TextEngine *engine,
             break;
         }
         case PTX_CMD_TEXT:
-            draw_text_cmd(engine, cmd);
+            (void)ptx_text_backend_draw_layout(cmd->layout, &cmd->color,
+                                               cmd->x, cmd->y, renderer);
             break;
         }
     }
-}
-
-static void scene_append_text(PtxScene *scene, TTF_Font *font,
-                              const char *text, const PtxColor *color,
-                              float x, float y) {
-    if (scene->gpu) {
-        char *copy = text ? ptx_platform_strdup(text) : NULL;
-        if (!copy) {
-            scene_fail(scene, "Out of memory recording a scene node");
-            return;
-        }
-        if (!scene_record(scene, (PtxCmd){ .kind = PTX_CMD_TEXT,
-                                           .font = font,
-                                           .text = copy,
-                                           .color = *color,
-                                           .x = x, .y = y })) {
-            free(copy);
-            scene_fail(scene, "Out of memory recording a scene node");
-        }
-        return;
-    }
-
-    /* CPU scenes paint immediately: render the text straight away. */
-    if (!scene->engine) { scene_fail(scene, "Scene has no text engine"); return; }
-    TTF_Text *t = TTF_CreateText(scene->engine, font, text, 0);
-    if (!t) { scene_fail(scene, SDL_GetError()); return; }
-    TTF_SetTextColor(t,
-                     (Uint8)(color->red * 255.0f + 0.5f),
-                     (Uint8)(color->green * 255.0f + 0.5f),
-                     (Uint8)(color->blue * 255.0f + 0.5f),
-                     (Uint8)(color->alpha * 255.0f + 0.5f));
-    if (!TTF_DrawRendererText(t, x, y)) scene_fail(scene, SDL_GetError());
-    TTF_DestroyText(t);
 }
 
 void ptx_snapshot_append_color(PtxScene *scene, const PtxColor *color,
@@ -554,14 +414,35 @@ void ptx_snapshot_append_colored_text(PtxScene *scene, PtxLayout *layout,
                                       const PtxColor *color,
                                       float x, float y,
                                       int *width, int *height) {
-    if (width) *width = layout ? layout->width : 0;
-    if (height) *height = layout ? layout->height : 0;
-    if (!scene || !layout || !layout->text) return;
+    int w = 0, h = 0;
+    ptx_layout_get_pixel_size(layout, &w, &h);
+    if (width) *width = w;
+    if (height) *height = h;
+    if (!scene || !layout || !color) return;
 
     float dx, dy;
     scene_translation(scene, &dx, &dy);
-    if (!color) return;
-    scene_append_text(scene, layout->font, layout->text, color, x + dx, y + dy);
+
+    if (scene->gpu) {
+        ptx_text_backend_layout_ref(layout);
+        if (!scene_record(scene, (PtxCmd){ .kind = PTX_CMD_TEXT,
+                                           .layout = layout,
+                                           .color = *color,
+                                           .x = x + dx, .y = y + dy })) {
+            ptx_layout_free(layout);
+            scene_fail(scene, "Out of memory recording a scene node");
+        }
+        return;
+    }
+
+    /* CPU scenes paint immediately. */
+    if (!scene->renderer) {
+        scene_fail(scene, "Scene has no renderer");
+        return;
+    }
+    if (!ptx_text_backend_draw_layout(layout, color, x + dx, y + dy,
+                                      scene->renderer))
+        scene_fail(scene, "Failed to draw text");
 }
 
 void ptx_snapshot_push_translate(PtxScene *scene, float dx, float dy) {
@@ -876,7 +757,6 @@ struct PtxApplication {
 
     SDL_Window     *window;
     SDL_Renderer   *renderer;
-    TTF_TextEngine *engine;        /* owned */
 
     PtxScene       *frame;
     int             width, height;
@@ -904,11 +784,10 @@ void ptx_application_unref(PtxApplication *self) {
     if (!self || --self->refs > 0) return;
 
     ptx_scene_free(self->frame);
-    if (self->engine) {
-        text_engine_install(NULL);
-        TTF_DestroyRendererTextEngine(self->engine);
+    if (self->renderer) {
+        ptx_text_backend_detach_renderer(self->renderer);
+        SDL_DestroyRenderer(self->renderer);
     }
-    if (self->renderer) SDL_DestroyRenderer(self->renderer);
     if (self->window) SDL_DestroyWindow(self->window);
     ptx_text_shutdown();
     SDL_Quit();
@@ -961,13 +840,13 @@ bool ptx_application_add_window(PtxApplication *self,
         set_error(error, PTX_ERROR_DOMAIN_RENDERER, SDL_GetError());
         return false;
     }
-    self->engine = TTF_CreateRendererTextEngine(self->renderer);
-    if (!self->engine) {
-        set_error(error, PTX_ERROR_DOMAIN_FONT, SDL_GetError());
+    if (!ptx_text_backend_attach_renderer(self->renderer, error)) {
+        if (!error || !*error)
+            set_error(error, PTX_ERROR_DOMAIN_FONT,
+                      "Cannot attach the text backend");
         return false;
     }
 
-    text_engine_install(self->engine);
     self->width = width;
     self->height = height;
     SDL_GetWindowSize(self->window, &self->width, &self->height);
@@ -1067,7 +946,7 @@ void ptx_renderer_clear(PtxApplication *self, const PtxColor *color) {
 
 void ptx_renderer_end(PtxApplication *self) {
     if (!self || !self->renderer) return;
-    if (self->frame) draw_scene(self->renderer, self->engine, self->frame);
+    if (self->frame) draw_scene(self->renderer, self->frame);
     if (self->present_paused) {
         self->present_pending = true;   /* held until presentation resumes */
         return;
@@ -1090,7 +969,7 @@ PtxScene *ptx_renderer_new_cpu_target(PtxApplication *self,
     if (!self) return NULL;
     PtxScene *scene = ptx_scene_cpu_new(width, height, error);
     if (!scene) return NULL;
-    if (self->frame) draw_scene(scene->renderer, scene->engine, self->frame);
+    if (self->frame) draw_scene(scene->renderer, self->frame);
     return scene;
 }
 

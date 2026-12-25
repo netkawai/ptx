@@ -5,8 +5,9 @@ Project guidance for agents working in this repository.
 ## What this is
 
 `ptx` is a small terminal emulator written in C11. It uses **libvterm** for
-VT/ANSI parsing and **SDL3 + SDL3_ttf** for rendering and input. It targets
-Linux (including Wayland) and macOS.
+VT/ANSI parsing and **SDL3** for rendering and input. Text rendering uses
+**native CoreText/CoreGraphics on macOS** (macOS 11.0+) and **SDL3_ttf on
+Linux and Windows**. It targets Linux (including Wayland), macOS, and Windows.
 
 The SDL3 backend is hidden behind a small GLib/GTK4/libadwaita-shaped
 abstraction layer (`src/ptx*.h` + `src/shim.c`); see "UI abstraction layer"
@@ -20,9 +21,12 @@ below and `docs/sessions/memory/2026-12-11-ui-abstraction-layer.md`.
 ```
 
 Dependencies are resolved through CMake config packages, falling back to
-pkg-config: **SDL3** and **SDL3_ttf**. **libvterm** is vendored under
-`libvterm/` (MIT) and built as a shared library. A plain CMake build works
-too:
+pkg-config. **SDL3** is required everywhere. **SDL3_ttf** is required on Linux
+and Windows; on macOS the default text backend is native
+CoreText/CoreGraphics/CoreFoundation and SDL3_ttf is optional (selectable with
+`-DPTX_TEXT_BACKEND=sdl3_ttf` for A/B testing or fallback). The default macOS
+deployment target is 11.0. **libvterm** is vendored under `libvterm/` (MIT)
+and built as a shared library. A plain CMake build works too:
 
 ```sh
 cmake -S . -B build && cmake --build build -j
@@ -34,7 +38,9 @@ cmake -S . -B build && cmake --build build -j
 | --- | --- |
 | Entry point / main loop | `src/main.c` |
 | UI abstraction layer (GTK4/GLib semantics) | `src/ptx.h` (umbrella), `src/ptx_types.h`, `src/ptx_error.h`, `src/ptx_geometry.h`, `src/ptx_scene.h`, `src/ptx_text.h`, `src/ptx_core.h`, `src/ptx_io.h`, `src/ptx_input.h`, `src/ptx_draw.h` |
-| SDL3 backend (the only vendor consumer) | `src/shim.c` |
+| SDL3 backend (window/renderer/scenes) | `src/shim.c` |
+| Text backends | `src/text_backend.h`, `macos/src/text_coretext.c` (macOS native), `src/text_sdlttf.c` (Linux/Windows + macOS fallback) |
+| macOS native backend | `macos/src/` |
 | Widget layer (PtxAdjustment/Range/Scrollbar) | `src/adjustment.*`, `src/range.*`, `src/scrollbar.*`, `src/orientable.*`, `src/adwaita.h` |
 | Shared types and tunables | `src/app.h` (`TerminalApp`, font/scrollback/menu constants) |
 | PTY + libvterm wiring | `src/terminal.c`, `src/terminal.h` |
@@ -69,8 +75,9 @@ cmake -S . -B build && cmake --build build -j
 
 High-level ptx code (`main.c`, `render.c`, `terminal.c`, `layout.c`, `input.c`,
 `menu.c`, `selection.c`, `buffer.c`, the widget headers, ...) must not name the
-backend. Only `src/shim.c` and program tests may `#include <SDL3/...>` or call
-`SDL_*` / `TTF_*`.
+backend. Only the backend files (`src/shim.c`, `src/text_backend.h`,
+`macos/src/text_coretext.c`, `src/text_sdlttf.c`) and program tests may include
+backend headers or call `SDL_*` / `TTF_*` / CoreText/CoreGraphics APIs.
 
 - Every toolkit type mirrors the upstream one it will eventually be swapped
   for: `PtxError`=GError, `PtxMutex`=GMutex, `PtxThread`=GThread,
@@ -84,8 +91,8 @@ backend. Only `src/shim.c` and program tests may `#include <SDL3/...>` or call
 - Drawing goes through the snapshot/scene API (`ptx_renderer_begin*`,
   `ptx_snapshot_append_*`, `ptx_renderer_end`), never a raw renderer call.
 - If you need a new primitive, add it to a `ptx_*.h` header with an
-  `Equivalent of:` note and implement it in `shim.c`; do not poke the backend
-  from app code.
+  `Equivalent of:` note and implement it in `shim.c` (or the selected text
+  backend for text/font APIs); do not poke the backend from app code.
 - Function-like constants (`PtxModifierType`, `PtxEventType`, `PtxEvent`) are
   mirrored to GDK's tagged-union event model (`event->button.x`,
   `event->key.key`, `event->scroll.direction`, ...).

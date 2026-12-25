@@ -98,7 +98,10 @@ here. Otherwise:
    U+2800–U+28FF) are drawn as **geometry**, not font glyphs, by
    `boxdraw_draw()`. See below.
 2. **Everything else** is encoded from `char`s to UTF-8 and shaped with the font
-   via `ptx_text_get_layout()`, then appended as coloured text.
+   via `ptx_text_get_layout()`, then appended as coloured text. The selected
+   text backend shapes and rasterizes glyphs: native CoreText/CoreGraphics on
+   macOS (`macos/src/text_coretext.c`), or SDL3_ttf on Linux/Windows and macOS
+   fallback (`src/text_sdlttf.c`); SDL3 composites the resulting textures.
 
 ## Box-drawing as geometry
 

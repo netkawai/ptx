@@ -69,9 +69,10 @@ char *ptx_platform_expand_home(const char *path) {
 bool ptx_platform_font_candidate(int index, char *out, size_t out_size) {
     static const char *const candidates[] = {
 #if defined(__APPLE__)
-        "/System/Library/Fonts/Supplemental/Courier New.ttf",
+        "/System/Library/Fonts/SFNSMono.ttf",   /* SF Mono Regular */
         "/System/Library/Fonts/Menlo.ttc",
         "/System/Library/Fonts/Monaco.ttf",
+        "/System/Library/Fonts/Supplemental/Courier New.ttf",
 #else
         /* Prefer faces with the full box-drawing and block set: TUIs like
          * opencode lean on U+2500..U+259F for their whole layout. */

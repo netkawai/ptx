@@ -1,7 +1,7 @@
 # Plan: make SDL3_ttf optional with native CoreText text rendering on macOS
 
-Status: **proposed — not implemented yet**  
-Date: 2026-12-24  
+Status: **implemented** (macOS native backend in `macos/src/text_coretext.c`)
+Date: 2026-12-24
 Target: macOS 11.0+ (CoreText/CoreGraphics backend), Linux/Windows continue using SDL3_ttf
 
 ## 1. Goal and scope
@@ -56,7 +56,7 @@ of `src/shim.c` into one of two backend files selected at build time:
 - `src/text_sdlttf.c` — the current SDL3_ttf implementation, moved nearly
   verbatim from `shim.c`. Used on Linux and Windows, and available on macOS as
   an explicit fallback for comparison/testing.
-- `src/text_coretext.c` — the new pure-C CoreText/CoreGraphics backend,
+- `macos/src/text_coretext.c` — the new pure-C CoreText/CoreGraphics backend,
   used by default on macOS.
 
 `src/shim.c` remains responsible for SDL3 windows, renderers, scenes, and
@@ -116,7 +116,7 @@ Notes:
 - `ptx_text_shutdown()` must release all backend caches, and detaching a
   renderer must release any textures associated with that renderer.
 
-### 3.2 Native CoreText/CoreGraphics backend (`src/text_coretext.c`)
+### 3.2 Native CoreText/CoreGraphics backend (`macos/src/text_coretext.c`)
 
 Implement this backend in plain C11 using **CoreText + CoreGraphics +
 CoreFoundation only**. No AppKit/Cocoa, Foundation, Objective-C runtime, or
@@ -132,7 +132,7 @@ No third-party libraries.
     `CFURLCreateFromFileSystemRepresentation()`.
   - Use `CTFontManagerCreateFontDescriptorsFromURL()` to support both
     `.ttf` (`Courier New.ttf`, `Monaco.ttf`) and `.ttc` (`Menlo.ttc`)
-    candidates. Select the first suitable descriptor (prefer a monospace face
+    candidates. (On macOS this CoreText function takes only the URL.) Select the first suitable descriptor (prefer a monospace face
     for collections if needed).
   - Create a `CTFontRef` at the requested size with
     `CTFontCreateWithFontDescriptor()`; store it in the opaque font object.
@@ -240,8 +240,10 @@ Use only these native APIs (no optional/extra APIs):
 | CoreFoundation | `CFStringCreateWithBytes()` | UTF-8 text -> `CFStringRef` |
 | CoreFoundation | `CFDictionaryCreate()` | Attributes dictionary (`kCTFontAttributeName`) |
 | CoreFoundation | `CFAttributedStringCreate()` | Attributed string with font |
+| CoreFoundation | `CFStringCompare()` | Match the `Regular` face in multi-face files |
 | CoreFoundation | `CFRelease()` | Release all CF/CoreText/CoreGraphics objects |
 | CoreText | `CTFontManagerCreateFontDescriptorsFromURL()` | Load `.ttf`/`.ttc` descriptors from path |
+| CoreText | `CTFontDescriptorCopyAttribute()` | Read `kCTFontStyleNameAttribute` to select Regular |
 | CoreText | `CTFontCreateWithFontDescriptor()` | Create `CTFontRef` at size |
 | CoreText | `CTLineCreateWithAttributedString()` | Shape/layout a line |
 | CoreText | `CTLineGetTypographicBounds()` | Width/ascent/descent/leading |
@@ -263,8 +265,9 @@ classes, `CGColorSpace*`, `CGContextSet*Color`,
 bitmap cannot represent LCD/subpixel smoothing, and modern macOS native text
 uses grayscale AA), `CGContextTranslateCTM`/`ScaleCTM`, `CGImage*`,
 `CTFontGetAscent/Descent/Leading`, `CTFontGetAdvancesForGlyphs`,
-`CTLineGetBoundsWithOptions`, `CFRetain`, `CFError*` (pass `NULL` for the
-error out-parameter and report generic `PtxError` messages).
+`CTLineGetBoundsWithOptions`, `CFRetain`, `CFError*` (CoreText's
+`CTFontManagerCreateFontDescriptorsFromURL()` takes only the URL on macOS; the
+backend reports generic `PtxError` messages).
 
 ### 3.3 Keep SDL3_ttf as the Linux/Windows backend
 
@@ -307,7 +310,7 @@ behavioral changes:
 3. **CoreText backend dependencies**
    - When `PTX_TEXT_BACKEND STREQUAL "coretext"`:
      - Do **not** call `find_package(SDL3_ttf)` or `pkg_check_modules(... sdl3-ttf)`.
-     - Add `src/text_coretext.c` to text sources.
+     - Add `macos/src/text_coretext.c` to text sources.
      - Link only the frameworks needed: `CoreText`, `CoreGraphics`,
        `CoreFoundation` (CMake `find_library(... REQUIRED)` or `-framework`).
        Do not link `Cocoa`/`AppKit` or `Foundation`.
@@ -320,7 +323,7 @@ behavioral changes:
 
 5. **Shared target wiring**
    - Introduce variables:
-     - `PTX_TEXT_SOURCES` (`src/text_coretext.c` or `src/text_sdlttf.c`)
+     - `PTX_TEXT_SOURCES` (`macos/src/text_coretext.c` or `src/text_sdlttf.c`)
      - `PTX_TEXT_LIBS` (CoreText/CoreGraphics/CoreFoundation frameworks or
        `${PTX_SDL3_TTF}`)
    - Add `${PTX_TEXT_SOURCES}` to `ptx` and to every test target that compiles
@@ -335,12 +338,12 @@ behavioral changes:
 
 6. **Header/includes cleanup**
    - Remove `#include <SDL3_ttf/SDL_ttf.h>` from `src/shim.c`.
-   - `src/text_sdlttf.c` includes SDL3/SDL3_ttf; `src/text_coretext.c`
+   - `src/text_sdlttf.c` includes SDL3/SDL3_ttf; `macos/src/text_coretext.c`
      includes CoreText/CoreGraphics/CoreFoundation and SDL3 renderer APIs as
      needed.
    - Update the include guard/rule in `AGENTS.md`: SDL3_ttf is now only named
      in `src/text_sdlttf.c` (and diagnostic scripts), while
-     CoreText/CoreGraphics is named in `src/text_coretext.c`.
+     CoreText/CoreGraphics is named in `macos/src/text_coretext.c`.
 
 ## 5. Application/scene lifecycle adjustments
 
@@ -456,7 +459,7 @@ After implementation:
   - Dependencies: SDL3 is required; SDL3_ttf is required on Linux/Windows and
     optional/fallback on macOS; macOS uses CoreText/CoreGraphics by default.
   - UI abstraction layer: name the backend files (`src/shim.c`,
-    `src/text_sdlttf.c`, `src/text_coretext.c`) and keep the rule that
+    `src/text_sdlttf.c`, `macos/src/text_coretext.c`) and keep the rule that
     high-level code only calls `ptx_*`.
 - Update comments in `src/ptx_text.h`, `src/ptx.h`, `src/ptx_scene.h`, and
   `src/ptx_core.h` where they say the backend is only `shim.c` or assume
@@ -512,7 +515,7 @@ After implementation:
      `src/text_sdlttf.c`; make CMake select it everywhere first.
    - Verify all existing tests still pass on Linux/Windows/macOS.
 2. **Add CoreText backend:**
-   - Implement `src/text_coretext.c` (font load, layout/measure, CPU/GPU draw,
+   - Implement `macos/src/text_coretext.c` (font load, layout/measure, CPU/GPU draw,
      cache) using CoreText/CoreGraphics/CoreFoundation only.
    - Wire `shim.c` lifecycle changes and CMake backend selection.
    - Make macOS default to `coretext` without requiring SDL3_ttf.
