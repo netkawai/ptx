@@ -110,6 +110,15 @@ bool buffer_pop_line(TerminalApp *app, int cols, VTermScreenCell *cells) {
 
     SbLine *line = &sb->lines[--sb->len];
     memset(cells, 0, (size_t)cols * sizeof(VTermScreenCell));
+    /* A zeroed VTermColor is RGB black, not the default foreground/background.
+     * Mark every cell as default first; cells with explicit colours overwrite
+     * this with vterm_color_rgb() below. Otherwise libvterm's resize reflow
+     * pops scrollback into new rows and ptx paints them as an opaque black
+     * rectangle. */
+    for (int i = 0; i < cols; i++) {
+        cells[i].fg.type = VTERM_COLOR_DEFAULT_FG;
+        cells[i].bg.type = VTERM_COLOR_DEFAULT_BG;
+    }
     for (int i = 0; i < cols && i < line->cols; i++) {
         SbCell *s = &line->cells[i];
         memcpy(cells[i].chars, s->chars, sizeof(cells[i].chars));

@@ -329,6 +329,23 @@ ptx_configure_target(test_title)
 target_link_libraries(test_title PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} vterm ${PTX_TEST_SYSTEM_LIBS})
 add_test(NAME title COMMAND test_title)
 
+add_executable(test_buffer
+  tests/test_buffer.c
+  src/buffer.c
+  src/cell.c
+  src/adjustment.c
+  src/orientable.c
+  src/range.c
+  src/ptx_draw.c
+  src/shim.c
+  ${PTX_TEXT_SOURCES}
+  ${PTX_TEST_PLATFORM_COMPAT}
+)
+target_include_directories(test_buffer PRIVATE src)
+ptx_configure_target(test_buffer)
+target_link_libraries(test_buffer PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} vterm ${PTX_TEST_SYSTEM_LIBS})
+add_test(NAME buffer COMMAND test_buffer)
+
 if(WIN32)
   # git-config-format reader: grammar, errors, and typed [ptx]/[serial] keys.
   add_executable(test_config
