@@ -20,6 +20,9 @@ below and `docs/sessions/memory/2026-12-11-ui-abstraction-layer.md`.
 ./build/ptx             # smoke test
 ```
 
+On macOS the build also creates `build/ptx.app` (`Contents/Info.plist` with
+bundle ID `com.netkawai.ptx` and `Contents/MacOS/ptx`).
+
 Dependencies are resolved through CMake config packages, falling back to
 pkg-config. **SDL3** is required everywhere. **SDL3_ttf** is required on Linux
 and Windows; on macOS the default text backend is native

@@ -435,7 +435,7 @@ int ptx_main(int argc, char *argv[]) {
     app.paste_newline = config.paste_newline;
     app_mark_dirty(&app);
     app.vterm_lock = ptx_mutex_new();
-    app.application = ptx_application_new("org.ptx.Ptx",
+    app.application = ptx_application_new("com.netkawai.ptx",
                                           PTX_APPLICATION_FLAGS_NONE, &error);
     if (!app.application) {
         ptx_warning("Cannot create the application: %s",

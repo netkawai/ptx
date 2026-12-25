@@ -12,6 +12,8 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version" FORCE)
 endif()
 
+set(PTX_APP_ID "com.netkawai.ptx")
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)   # forkpty / GNU extensions on POSIX
@@ -193,6 +195,35 @@ else()
   if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "BSD")
     target_link_libraries(ptx PRIVATE util)
   endif()
+endif()
+
+if(APPLE)
+  # Build a standard macOS application bundle alongside the plain build/ptx
+  # binary used by scripts and tests:
+  #   build/ptx.app/Contents/Info.plist  (CFBundleIdentifier com.netkawai.ptx)
+  #   build/ptx.app/Contents/MacOS/ptx
+  if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(PTX_MACOS_MIN_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  else()
+    set(PTX_MACOS_MIN_VERSION "11.0")
+  endif()
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/macos/Info.plist.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
+    @ONLY)
+  set(PTX_APP_BUNDLE "${CMAKE_CURRENT_BINARY_DIR}/ptx.app")
+  add_custom_target(ptx_bundle ALL
+    DEPENDS ptx
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${PTX_APP_BUNDLE}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${PTX_APP_BUNDLE}/Contents/MacOS"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${PTX_APP_BUNDLE}/Contents/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy
+      "$<TARGET_FILE:ptx>" "${PTX_APP_BUNDLE}/Contents/MacOS/ptx"
+    COMMAND ${CMAKE_COMMAND} -E copy
+      "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
+      "${PTX_APP_BUNDLE}/Contents/Info.plist"
+    COMMENT "Creating ptx.app bundle"
+    VERBATIM)
 endif()
 
 install(TARGETS ptx RUNTIME DESTINATION bin)
