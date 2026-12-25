@@ -55,8 +55,6 @@ static void app_init(TerminalApp *app) {
     memset(app, 0, sizeof(*app));
     app->running = true;
     app->cursor_visible = 1;
-    app->pty_master = -1;
-    app->shell_pid = -1;
     app->rows = 6;
     app->cols = 40;
     app->vterm_lock = ptx_mutex_new();
@@ -86,8 +84,11 @@ static bool attach(TerminalApp *app, const char *slave) {
         return false;
     }
     ptx_io_set_nonblocking(fd);
-    app->pty_master = fd;
-    app->shell_pid = -1;
+    app->pty = ptx_pty_from_fd(fd);
+    if (!app->pty) {
+        ptx_io_close(fd);
+        return false;
+    }
     app->read_thread = terminal_start_reader(app);
     return app->read_thread != NULL;
 }

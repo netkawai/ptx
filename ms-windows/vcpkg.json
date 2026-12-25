@@ -1,0 +1,9 @@
+{
+  "name": "ptx",
+  "version-string": "0.1.0",
+  "builtin-baseline": "8d16c216d5f23070cd9c384273e9d917e35d1835",
+  "dependencies": [
+    "sdl3",
+    "sdl3-ttf"
+  ]
+}

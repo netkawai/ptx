@@ -39,7 +39,7 @@ void recompute_layout(TerminalApp *app, int w, int h) {
     vterm_set_size(app->vterm, rows, cols);
     ptx_mutex_unlock(app->vterm_lock);
 
-    ptx_io_set_winsize(app->pty_master, rows, cols, w, h);
+    ptx_pty_resize(app->pty, rows, cols, w, h);
 
     /* The scrollbar lives in the right gutter; `page_size` is the number of
      * rows on screen, so the slider covers exactly the visible portion. */

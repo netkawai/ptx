@@ -1,6 +1,5 @@
-#define _GNU_SOURCE               /* strdup, getline */
-
 #include "config.h"
+#include "ptx_platform.h"
 #include "serial.h"
 
 #include <ctype.h>
@@ -146,7 +145,7 @@ static char *parse_value(const char *raw, bool allow_spaces,
 static bool parse_line(const char *line_text, int lineno,
                        char **section, char **subsection, EntryList *list,
                        PtxError **error, const char *path) {
-    char *line = strdup(line_text);
+    char *line = ptx_platform_strdup(line_text);
     if (!line) return true;
     /* Strip a UTF-8 BOM on the very first line. */
     char *cursor = line;
@@ -178,7 +177,7 @@ static bool parse_line(const char *line_text, int lineno,
         char *p = inner;
         while (*p && *p != ' ' && *p != '\t' && *p != '.' && *p != '"') p++;
         char *rest = p;
-        char *name = strndup(inner, (size_t)(p - inner));
+        char *name = ptx_platform_strndup(inner, (size_t)(p - inner));
         if (!name || *name == '\0') {
             free(name);
             if (error && !*error)
@@ -191,7 +190,7 @@ static bool parse_line(const char *line_text, int lineno,
         char *rest_trimmed = trim(rest);
         if (*rest_trimmed == '.') {
             char *sub = trim(rest_trimmed + 1);
-            if (*sub) subvalue = strdup(sub);
+            if (*sub) subvalue = ptx_platform_strdup(sub);
         } else if (*rest_trimmed == '"') {
             subvalue = parse_value(rest_trimmed, true, NULL);
             if (!subvalue) {
@@ -224,7 +223,7 @@ static bool parse_line(const char *line_text, int lineno,
         free(line);
         return false;
     }
-    char *key = strndup(keystart, (size_t)(k - keystart));
+    char *key = ptx_platform_strndup(keystart, (size_t)(k - keystart));
     /* Skip whitespace, then the '=', then whitespace, to reach the value. */
     char *rem = trim(k);
     if (eq && *rem == '=') rem = trim(rem + 1);
@@ -239,7 +238,7 @@ static bool parse_line(const char *line_text, int lineno,
             free(line);
             return false;
         }
-        if (*value == '\0') { free(value); value = strdup(""); }
+        if (*value == '\0') { free(value); value = ptx_platform_strdup(""); }
     }
 
     /* Build "section[.subsection].key", all lower-cased with '_' for '-'. */
@@ -254,7 +253,7 @@ static bool parse_line(const char *line_text, int lineno,
             if (*c == '-') *c = '_';
             else *c = (char)tolower((unsigned char)*c);
         }
-        append_entry(list, strdup(namebuf), value);
+        append_entry(list, ptx_platform_strdup(namebuf), value);
     } else {
         free(value);
     }
@@ -263,16 +262,43 @@ static bool parse_line(const char *line_text, int lineno,
     return true;
 }
 
+/* Portable getline() replacement: returns the line length, or -1 at EOF.
+ * *buf is grown as needed and remains owned by the caller. */
+static long read_line(FILE *fp, char **buf, size_t *cap) {
+    size_t len = 0;
+    int c;
+
+    if (!*buf) {
+        *cap = 256;
+        *buf = malloc(*cap);
+        if (!*buf) return -1;
+    }
+    while ((c = fgetc(fp)) != EOF) {
+        if (len + 2 > *cap) {
+            size_t ncap = *cap * 2;
+            char *nb = realloc(*buf, ncap);
+            if (!nb) return -1;
+            *buf = nb;
+            *cap = ncap;
+        }
+        (*buf)[len++] = (char)c;
+        if (c == '\n') break;
+    }
+    if (c == EOF && len == 0) return -1;
+    (*buf)[len] = '\0';
+    return (long)len;
+}
+
 static PtxConfigEntry *parse_stream(FILE *fp, const char *display_path,
                                     PtxError **error) {
     EntryList list = { NULL, NULL };
     char *section = NULL, *subsection = NULL;
     char *scratch = NULL;
-    size_t scratch_len = 0;
+    size_t scratch_cap = 0;
     int lineno = 0;
 
-    /* parse_line() works on its own copy, so one getline buffer is enough. */
-    while (getline(&scratch, &scratch_len, fp) >= 0) {
+    /* parse_line() works on its own copy, so one line buffer is enough. */
+    while (read_line(fp, &scratch, &scratch_cap) >= 0) {
         lineno++;
         if (!parse_line(scratch, lineno, &section, &subsection, &list, error,
                         display_path)) {
@@ -290,7 +316,7 @@ static PtxConfigEntry *parse_stream(FILE *fp, const char *display_path,
 }
 
 PtxConfigEntry *ptx_config_parse_file(const char *path, PtxError **error) {
-    FILE *fp = fopen(path, "r");
+    FILE *fp = ptx_fopen_utf8(path, "r");
     if (!fp) return NULL;
     PtxConfigEntry *entries = parse_stream(fp, path, error);
     fclose(fp);
@@ -298,11 +324,35 @@ PtxConfigEntry *ptx_config_parse_file(const char *path, PtxError **error) {
 }
 
 PtxConfigEntry *ptx_config_parse_string(const char *text, PtxError **error) {
-    FILE *fp = fmemopen((void *)text, strlen(text), "r");
-    if (!fp) return NULL;
-    PtxConfigEntry *entries = parse_stream(fp, "<string>", error);
-    fclose(fp);
-    return entries;
+    EntryList list = { NULL, NULL };
+    char *section = NULL, *subsection = NULL;
+    const char *p = text ? text : "";
+    int lineno = 0;
+
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char *line = malloc(len + 1);
+        if (!line) break;
+        memcpy(line, p, len);
+        line[len] = '\0';
+        lineno++;
+        bool ok = parse_line(line, lineno, &section, &subsection, &list,
+                             error, "<string>");
+        free(line);
+        if (!ok) {
+            free(section);
+            free(subsection);
+            ptx_config_free(list.head);
+            return NULL;
+        }
+        if (!nl) break;
+        p = nl + 1;
+        if (*p == '\0') break;
+    }
+    free(section);
+    free(subsection);
+    return list.head;
 }
 
 /* ------------------------------------------------------------------ */
@@ -313,7 +363,7 @@ static char *g_config_path;
 
 static void set_serial_path(PtxConfig *cfg, const char *value) {
     /* The entry strings are freed after applying, so keep our own copy. */
-    char *copy = strdup(value);
+    char *copy = ptx_platform_strdup(value);
     if (!copy) return;
     free((void *)cfg->serial_path);
     cfg->serial_path = copy;
@@ -365,23 +415,12 @@ static void apply_entries(PtxConfig *cfg, const PtxConfigEntry *entries) {
     }
 }
 
-static char *expand_home(const char *path) {
-    if (path[0] != '~') return strdup(path);
-    const char *home = getenv("HOME");
-    if (!home) return strdup(path + 1);
-    size_t len = strlen(home) + strlen(path + 1) + 1;
-    char *out = malloc(len);
-    if (!out) return NULL;
-    snprintf(out, len, "%s%s", home, path + 1);
-    return out;
-}
-
 static void load_file(PtxConfig *cfg, const char *path, PtxError **error) {
     PtxConfigEntry *entries = ptx_config_parse_file(path, error);
     if (!entries) return;
     apply_entries(cfg, entries);
     ptx_config_free(entries);
-    if (!g_config_path) g_config_path = strdup(path);
+    if (!g_config_path) g_config_path = ptx_platform_strdup(path);
 }
 
 void ptx_config_load(PtxConfig *out, const char *cli_path, PtxError **error) {
@@ -399,32 +438,37 @@ void ptx_config_load(PtxConfig *out, const char *cli_path, PtxError **error) {
     }
 
     /* System-wide first, so user settings override it. */
-    const char *system_path = "/etc/ptx/config";
-    PtxConfigEntry *system = ptx_config_parse_file(system_path, NULL);
-    if (system) {
-        apply_entries(out, system);
-        ptx_config_free(system);
-        g_config_path = strdup(system_path);
+    char *system_path = ptx_platform_system_config_path();
+    if (system_path) {
+        PtxConfigEntry *system = ptx_config_parse_file(system_path, NULL);
+        if (system) {
+            apply_entries(out, system);
+            ptx_config_free(system);
+            g_config_path = ptx_platform_strdup(system_path);
+        }
+        free(system_path);
     }
 
-    const char *env = getenv("PTX_CONFIG");
+    char *env = ptx_platform_getenv("PTX_CONFIG");
     if (env && *env) {
-        char *expanded = expand_home(env);
+        char *expanded = ptx_platform_expand_home(env);
         load_file(out, expanded, error);
         free(expanded);
+        free(env);
         return;
     }
+    free(env);
 
-    char user_path[4096];
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
-    if (xdg && *xdg)
-        snprintf(user_path, sizeof(user_path), "%s/ptx/config", xdg);
-    else if (home)
-        snprintf(user_path, sizeof(user_path), "%s/.config/ptx/config", home);
-    else
-        return;
-    load_file(out, user_path, error);
+    char *config_dir = ptx_platform_config_dir();
+    if (!config_dir) return;
+    size_t path_len = strlen(config_dir) + 8;   /* "/config" + NUL */
+    char *user_path = malloc(path_len);
+    if (user_path) {
+        snprintf(user_path, path_len, "%s/config", config_dir);
+        load_file(out, user_path, error);
+        free(user_path);
+    }
+    free(config_dir);
 }
 
 const char *ptx_config_path(void) {

@@ -4,6 +4,13 @@ This is the implementation roadmap for the Windows 11 x64 port. It assumes the
 design in [architecture.md](architecture.md), [conpty.md](conpty.md), and
 [build-system.md](build-system.md).
 
+Status on branch `feature/windows-11-x64`: Phases 1–3 are implemented. With a
+portable MSVC 14.44 + Windows SDK 10.0.26100 toolchain (official Build Tools
+installer requires admin elevation), CMake/Ninja Debug and Release builds
+succeed and all 7 Windows tests pass, including `test_conpty` against Windows
+PowerShell. Verification with the Visual Studio generator and a normally
+installed Build Tools instance is still pending.
+
 ## File-by-file portability audit
 
 | File | Current POSIX dependency / issue | Planned Windows change |
@@ -49,7 +56,7 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 - Markdown design for target, ConPTY, build system, and porting plan.
 - Exit criteria: review decisions in [README.md](README.md) are confirmed.
 
-### Phase 1 — CMake Windows build skeleton and dependency bootstrap
+### Phase 1 — CMake Windows build skeleton and dependency bootstrap (implemented)
 
 - Add `ms-windows/vcpkg.json`, `CMakePresets.json` (`windows-x64` preset), and
   `scripts/bootstrap-deps.ps1`, `scripts/build.ps1`, `scripts/test.ps1`.
@@ -68,7 +75,7 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
   links; a minimal test target includes SDL3/SDL3_ttf and calls
   `SDL_GetVersion()`.
 
-### Phase 2 — Source portability, entry point, and SDL window
+### Phase 2 — Source portability, entry point, and SDL window (implemented)
 
 - Extract POSIX PTY code into `src/pty_posix.c` behind `PtxPty`; update
   `app.h`, `terminal.c`, `layout.c`; keep Linux/macOS build working.
@@ -86,7 +93,7 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
   `test_scrollbar`, `test_boxdraw`, `test_config`, `test_blink` with Windows
   font) pass.
 
-### Phase 3 — ConPTY and Windows PowerShell
+### Phase 3 — ConPTY and Windows PowerShell (implemented)
 
 - Implement `ms-windows/src/pty_conpty.c` per [conpty.md](conpty.md): shell
   resolution, pipes, pseudoconsole, process creation, environment block,
@@ -126,7 +133,7 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 | `test_boxdraw` | Yes | SDL dummy video driver. |
 | `test_config` | Yes | The `/dev/ttyS1` fixture is only parsed as a string (never opened); port config path helpers and the test runs. |
 | `test_blink` | Yes | Replace hardcoded Linux font path with shared Windows font resolver. |
-| `test_conpty` (new) | Yes | Console-subsystem ConPTY integration test (see [conpty.md](conpty.md)). |
+| `test_conpty` (new) | Yes | Implemented: spawns Windows PowerShell via ConPTY, waits for prompt, checks output marker, resizes, tears down. |
 | `test_cursor` | No (POSIX-only) | Uses `posix_openpt`/termios. Its screen-callback logic is covered indirectly; a ConPTY equivalent can be added later. |
 | `test_serial` | No | POSIX `termios`/PTY. Deferred with serial backend. |
 | `test_uart_echo` | No | QEMU/PTY serial harness. |
@@ -172,7 +179,7 @@ their output in CI.
 
 | Item | Risk / decision needed |
 | --- | --- |
-| Build Tools / generator version | Default preset targets VS 2022 Build Tools (`Visual Studio 17 2022`, `v143`). VS 2026 Build Tools (`Visual Studio 18 2026`, `v145`) needs CMake 4.2+ and a matching preset. Confirm which Build Tools release is primary. |
+| Build Tools / generator version | Default preset targets VS 2022 Build Tools (`Visual Studio 17 2022`, `v143`). VS 2026 Build Tools (`Visual Studio 18 2026`, `v145`) needs CMake 4.2+ and a matching preset. Confirm which Build Tools release is primary. Official Build Tools installation requires administrator elevation; the portable MSVC/SDK + Ninja path (`build-portable.ps1`) covers non-admin machines. |
 | `vterm.dll` exports | CMake's `WINDOWS_EXPORT_ALL_SYMBOLS` exports all global symbols from libvterm, which may include symbols ptx does not use. Verify the public API links cleanly; a `.def` or static `vterm.lib` remains a fallback if export hygiene matters. |
 | ConPTY shutdown deadlocks | `ClosePseudoConsole` behavior differs between pre-24H2 (waits) and 24H2+ (returns immediately). The reader must keep draining while shutdown runs; stress-test with live shell, large output, and full-screen TUIs. |
 | Console attach | `/SUBSYSTEM:WINDOWS` + `AttachConsole` gives no extra window from Explorer and CLI output from a terminal. Verify output redirection and non-ASCII console messages. |

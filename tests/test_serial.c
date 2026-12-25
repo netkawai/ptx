@@ -66,8 +66,6 @@ static uint32_t cell_at(VTermScreen *vts, int row, int col) {
 static void app_init(TerminalApp *app) {
     memset(app, 0, sizeof(*app));
     app->running = true;
-    app->pty_master = -1;
-    app->shell_pid = -1;
     app->rows = 6;
     app->cols = 40;
     app->vterm_lock = ptx_mutex_new();
@@ -166,8 +164,7 @@ static void test_attach_reads_guest(void) {
 
     assert(serial_attach(&app, slave, NULL, NULL));
     assert(strcmp(serial_describe(), slave) == 0);
-    assert(app.pty_master >= 0);
-    assert(app.shell_pid == -1);
+    assert(app.pty != NULL);
     assert(app.read_thread != NULL);
 
     /* What the "guest" writes on the other end must reach the screen and be
@@ -193,7 +190,7 @@ static void test_attach_missing_device(void) {
     assert(!serial_attach(&app, "/nonexistent/ptx0", NULL, &error));
     assert(error != NULL);
     ptx_error_free(error);
-    assert(app.pty_master == -1);
+    assert(app.pty == NULL);
     assert(app.read_thread == NULL);
 
     app_free(&app);

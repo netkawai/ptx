@@ -53,8 +53,6 @@ int main(int argc, char *argv[]) {
     TerminalApp app = { .running = true };
     app.rows = 6;
     app.cols = 60;
-    app.pty_master = -1;
-    app.shell_pid = -1;
     app.scrollback_limit = 100;
     app.vterm_lock = ptx_mutex_new();
     app.vterm = vterm_new(app.rows, app.cols);

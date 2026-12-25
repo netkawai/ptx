@@ -77,7 +77,9 @@ void paste_clipboard(TerminalApp *app) {
     const char *text = ptx_bytes_get_data(content, &n);
     if (text && n > 0) {
         /* Normalise line endings according to [ptx] paste-newline. The
-         * default (CR) is what a line-oriented terminal wants for "Enter". */
+         * default (CR) is what a line-oriented terminal wants for "Enter".
+         * Windows clipboards commonly contain CRLF; treat CRLF as one line
+         * break rather than turning it into "\r\r" (two Enters). */
         char *copy = malloc(n);
         if (copy) {
             size_t out = 0;
@@ -92,7 +94,14 @@ void paste_clipboard(TerminalApp *app) {
                     break;
                 case PTX_PASTE_CR:
                 default:
-                    copy[out++] = (c == '\n') ? '\r' : c;
+                    if (c == '\r') {
+                        if (i + 1 < n && text[i + 1] == '\n') i++;
+                        copy[out++] = '\r';
+                    } else if (c == '\n') {
+                        copy[out++] = '\r';
+                    } else {
+                        copy[out++] = c;
+                    }
                     break;
                 }
             }

@@ -27,6 +27,7 @@
 #include "app.h"
 #include "buffer.h"
 #include "ptx.h"
+#include "ptx_platform.h"
 #include "render.h"
 #include "terminal.h"
 
@@ -36,8 +37,6 @@ static void app_init(TerminalApp *app, PtxApplication *ptx_app, void *font) {
     app->font = font;
     app->running = true;
     app->cursor_visible = 1;
-    app->pty_master = -1;
-    app->shell_pid = -1;
     app->rows = 6;
     app->cols = 40;
     app->glyph_w = 8;
@@ -63,24 +62,13 @@ int main(void) {
     assert(ptx_app != NULL);
     PtxWindow window = { "blink", 320, 96 };
     assert(ptx_application_add_window(ptx_app, &window, &error));
-    static const char *const font_candidates[] = {
-#if defined(__APPLE__)
-        "/System/Library/Fonts/Supplemental/Courier New.ttf",
-        "/System/Library/Fonts/Menlo.ttc",
-        "/System/Library/Fonts/Monaco.ttf",
-#else
-        "/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
-        "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
-#endif
-    };
+    char candidate[4096];
     void *font = NULL;
-    for (size_t i = 0; i < sizeof(font_candidates) / sizeof(font_candidates[0]); i++) {
+    for (int i = 0; ptx_platform_font_candidate(i, candidate,
+                                                sizeof(candidate)); i++) {
         ptx_error_free(error);
         error = NULL;
-        font = ptx_font_new(font_candidates[i], FONT_SIZE, &error);
+        font = ptx_font_new(candidate, FONT_SIZE, &error);
         if (font) break;
     }
     ptx_error_free(error);
