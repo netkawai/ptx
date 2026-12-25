@@ -1,7 +1,9 @@
 #include "ptx_platform.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 char *ptx_platform_strdup(const char *s) {
     if (!s) return NULL;
@@ -64,6 +66,59 @@ char *ptx_platform_expand_home(const char *path) {
     if (!out) return NULL;
     snprintf(out, len, "%s%s", home, path + 1);
     return out;
+}
+
+char *ptx_platform_getcwd(void) {
+    size_t cap = 256;
+    for (;;) {
+        char *buf = malloc(cap);
+        if (!buf) return NULL;
+        if (getcwd(buf, cap)) return buf;
+        free(buf);
+        if (errno != ERANGE || cap >= (1u << 20)) return NULL;
+        cap *= 2;
+    }
+}
+
+char *ptx_platform_home_dir(void) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) return NULL;
+    return ptx_platform_strdup(home);
+}
+
+bool ptx_platform_chdir(const char *path) {
+    if (!path || !*path) return false;
+    return chdir(path) == 0;
+}
+
+static char *path_basename_dup(const char *path) {
+    if (!path) return NULL;
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    return ptx_platform_strdup(*base ? base : path);
+}
+
+char *ptx_platform_shell_name(void) {
+    const char *env_shell = getenv("SHELL");
+    const char *shell = NULL;
+    if (env_shell && env_shell[0] == '/' && access(env_shell, X_OK) == 0)
+        shell = env_shell;
+    if (!shell) {
+        static const char *const fallbacks[] = {
+            "/bin/zsh", "/usr/bin/zsh",
+            "/bin/bash", "/usr/bin/bash",
+            "/bin/sh", NULL
+        };
+        for (int i = 0; fallbacks[i]; i++) {
+            if (access(fallbacks[i], X_OK) == 0) {
+                shell = fallbacks[i];
+                break;
+            }
+        }
+    }
+    if (!shell) return ptx_platform_strdup("sh");
+    return path_basename_dup(shell);
 }
 
 bool ptx_platform_font_candidate(int index, char *out, size_t out_size) {

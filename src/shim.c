@@ -857,6 +857,11 @@ void ptx_application_present(PtxApplication *self) {
     if (self && self->window) SDL_StartTextInput(self->window);
 }
 
+void ptx_application_set_title(PtxApplication *self, const char *title) {
+    if (!self || !self->window || !title) return;
+    SDL_SetWindowTitle(self->window, title);
+}
+
 int ptx_application_get_width(PtxApplication *self) {
     if (!self || !self->window) return 0;
     SDL_GetWindowSize(self->window, &self->width, &self->height);
@@ -867,6 +872,35 @@ int ptx_application_get_height(PtxApplication *self) {
     if (!self || !self->window) return 0;
     SDL_GetWindowSize(self->window, &self->width, &self->height);
     return self->height;
+}
+
+void ptx_application_resize(PtxApplication *self, int width, int height) {
+    if (!self || !self->window || width < 1 || height < 1) return;
+    SDL_SetWindowSize(self->window, width, height);
+    SDL_SyncWindow(self->window);
+    SDL_GetWindowSize(self->window, &self->width, &self->height);
+}
+
+void ptx_application_get_usable_size(PtxApplication *self,
+                                     int *width, int *height) {
+    int w = 0, h = 0;
+    if (self && self->window) {
+        SDL_DisplayID display = SDL_GetDisplayForWindow(self->window);
+        if (!display) display = SDL_GetPrimaryDisplay();
+        SDL_Rect rect;
+        if (display && SDL_GetDisplayUsableBounds(display, &rect)) {
+            w = rect.w;
+            h = rect.h;
+            int top = 0, left = 0, bottom = 0, right = 0;
+            if (SDL_GetWindowBordersSize(self->window, &top, &left,
+                                         &bottom, &right)) {
+                w -= left + right;
+                h -= top + bottom;
+            }
+        }
+    }
+    if (width) *width = w > 0 ? w : 0;
+    if (height) *height = h > 0 ? h : 0;
 }
 
 /* ---- Event dispatch ------------------------------------------------- */

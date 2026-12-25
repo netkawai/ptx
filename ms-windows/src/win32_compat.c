@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #include "win32_compat.h"
 #include "ptx_platform.h"
@@ -160,6 +161,72 @@ char *ptx_platform_expand_home(const char *path) {
     if (out) snprintf(out, len, "%s%s", home, path + 1);
     free(home);
     return out;
+}
+
+char *ptx_platform_getcwd(void) {
+    DWORD n = GetCurrentDirectoryW(0, NULL);
+    if (n == 0) return NULL;
+    wchar_t *buf = malloc((size_t)n * sizeof(wchar_t));
+    if (!buf) return NULL;
+    DWORD got = GetCurrentDirectoryW(n, buf);
+    if (got == 0 || got >= n) {
+        free(buf);
+        return NULL;
+    }
+    char *out = ptx_win32_utf16_to_utf8(buf);
+    free(buf);
+    return out;
+}
+
+char *ptx_platform_home_dir(void) {
+    char *home = env_utf8(L"USERPROFILE");
+    if (home && *home) return home;
+    free(home);
+    wchar_t *drive = ptx_win32_getenv(L"HOMEDRIVE");
+    wchar_t *path = ptx_win32_getenv(L"HOMEPATH");
+    if (!drive || !path) {
+        free(drive);
+        free(path);
+        return NULL;
+    }
+    size_t len = wcslen(drive) + wcslen(path) + 1;
+    wchar_t *full = malloc(len * sizeof(wchar_t));
+    char *out = NULL;
+    if (full) {
+        swprintf(full, len, L"%ls%ls", drive, path);
+        out = ptx_win32_utf16_to_utf8(full);
+        free(full);
+    }
+    free(drive);
+    free(path);
+    return out;
+}
+
+bool ptx_platform_chdir(const char *path) {
+    if (!path || !*path) return false;
+    wchar_t *wpath = ptx_win32_utf8_to_utf16(path);
+    if (!wpath) return false;
+    BOOL ok = SetCurrentDirectoryW(wpath);
+    free(wpath);
+    return ok != 0;
+}
+
+char *ptx_platform_shell_name(void) {
+    char *path = env_utf8(L"PTX_SHELL");
+    if (!path || !*path) {
+        free(path);
+        return ptx_platform_strdup("powershell");
+    }
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    char *name = ptx_platform_strdup(*base ? base : path);
+    free(path);
+    if (!name) return NULL;
+    size_t len = strlen(name);
+    if (len > 4 && _stricmp(name + len - 4, ".exe") == 0)
+        name[len - 4] = '\0';
+    return name;
 }
 
 bool ptx_platform_font_candidate(int index, char *out, size_t out_size) {

@@ -58,8 +58,8 @@ Rules mirrored from git:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `scrollback` | 5000 | history lines kept (0–1,000,000) |
-| `cols` | 80 | initial columns (before the first resize) |
-| `rows` | 24 | initial rows |
+| `cols` | 80 | initial columns; window is sized to fit them unless the screen is smaller |
+| `rows` | 24 | initial rows; window is sized to fit them unless the screen is smaller |
 | `paste-newline` | `crlf` | how pasted `\n` is sent: `crlf`/`cr` → `\r`, `lf` → drop `\r`, `as-is`/`raw` → unchanged |
 
 ### `[serial]`

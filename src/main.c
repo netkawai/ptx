@@ -11,6 +11,7 @@
 #include "selection.h"
 #include "serial.h"
 #include "terminal.h"
+#include "title.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -445,11 +446,12 @@ int ptx_main(int argc, char *argv[]) {
         return 1;
     }
 
-    char title[512];
-    if (opts.serial_path)
-        snprintf(title, sizeof(title), "ptx - %s", opts.serial_path);
-    else
-        snprintf(title, sizeof(title), "ptx - Resizable Shell Engine");
+    if (!opts.serial_path)
+        ptx_title_normalize_cwd();
+    terminal_title_init(&app, opts.serial_path);
+    char title[sizeof(app.title)];
+    ptx_title_format(app.folder_name, app.shell_name, app.cols, app.rows,
+                     title, sizeof(title));
 
     PtxWindow window = { title, 720, 400 };
     if (!ptx_application_add_window(app.application, &window, &error)) {
@@ -472,6 +474,11 @@ int ptx_main(int argc, char *argv[]) {
     ptx_layout_free(metrics);
     if (app.glyph_w <= 0) app.glyph_w = (int)(FONT_SIZE / 2);
     if (app.glyph_h <= 0) app.glyph_h = (int)FONT_SIZE;
+
+    /* Default to 80x24 (or [ptx] cols/rows), unless that window would not
+     * fit on the current display; the layout pass below derives the final
+     * grid from the clamped client size. */
+    layout_apply_initial_size(&app, app.cols, app.rows);
 
     ptx_application_present(app.application);
 

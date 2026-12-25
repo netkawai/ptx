@@ -143,6 +143,11 @@ typedef struct {
     int              glyph_w, glyph_h;
     int              cols, rows;
     int              win_w, win_h;
+
+    /* Window title parts and last applied title. */
+    char             folder_name[256];
+    char             shell_name[128];
+    char             title[512];
 } TerminalApp;
 
 /* Mark the app dirty so the main loop redraws. Safe to call from any thread. */

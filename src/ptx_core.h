@@ -118,6 +118,17 @@ bool ptx_application_add_window(PtxApplication *self,
  */
 void ptx_application_present(PtxApplication *self);
 
+/**
+ * ptx_application_set_title:
+ * @self: a `PtxApplication`
+ * @title: the new window title, in UTF-8
+ *
+ * Updates the top-level window title.
+ *
+ * Equivalent of: gtk_window_set_title()
+ */
+void ptx_application_set_title(PtxApplication *self, const char *title);
+
 /* ---- Window queries -------------------------------------------------- */
 
 /**
@@ -139,6 +150,32 @@ int ptx_application_get_width(PtxApplication *self);
  * Equivalent of: gdk_surface_get_height()
  */
 int ptx_application_get_height(PtxApplication *self);
+
+/**
+ * ptx_application_resize:
+ * @self: a `PtxApplication`
+ * @width: new client width in pixels
+ * @height: new client height in pixels
+ *
+ * Resizes the top-level window.
+ *
+ * Equivalent of: gtk_window_resize()
+ */
+void ptx_application_resize(PtxApplication *self, int width, int height);
+
+/**
+ * ptx_application_get_usable_size:
+ * @self: a `PtxApplication`
+ * @width: (out) (optional): usable display width
+ * @height: (out) (optional): usable display height
+ *
+ * Gets the usable work area of the display the window is on, excluding
+ * system panels/dock and window decorations. Returns 0 for unknown values.
+ *
+ * Equivalent of: gdk_monitor_get_workarea()
+ */
+void ptx_application_get_usable_size(PtxApplication *self,
+                                     int *width, int *height);
 
 /* ---- Main context (GMainContext) ------------------------------------ */
 

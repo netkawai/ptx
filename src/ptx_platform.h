@@ -32,6 +32,18 @@ char *ptx_platform_system_config_path(void);
 /* Expand a leading '~' using the home directory. Returns a new string. */
 char *ptx_platform_expand_home(const char *path);
 
+/* Current working directory as a malloc'ed UTF-8 path, or NULL. */
+char *ptx_platform_getcwd(void);
+
+/* User's home directory as a malloc'ed UTF-8 path, or NULL. */
+char *ptx_platform_home_dir(void);
+
+/* Change the process working directory. */
+bool ptx_platform_chdir(const char *path);
+
+/* Shell/executor file name (no directory), malloc'ed UTF-8, or NULL. */
+char *ptx_platform_shell_name(void);
+
 /* Enumerate monospace font candidates. Returns false when exhausted. */
 bool ptx_platform_font_candidate(int index, char *out, size_t out_size);
 

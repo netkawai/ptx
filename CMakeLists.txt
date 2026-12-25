@@ -151,6 +151,7 @@ set(PTX_SHARED_SOURCES
   src/render.c
   src/input.c
   src/layout.c
+  src/title.c
   src/boxdraw.c
   src/adjustment.c
   src/orientable.c
@@ -314,6 +315,19 @@ target_include_directories(test_text PRIVATE src)
 ptx_configure_target(test_text)
 target_link_libraries(test_text PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} ${PTX_TEST_SYSTEM_LIBS})
 add_test(NAME text COMMAND test_text)
+
+add_executable(test_title
+  tests/test_title.c
+  src/title.c
+  src/ptx_draw.c
+  src/shim.c
+  ${PTX_TEXT_SOURCES}
+  ${PTX_TEST_PLATFORM_COMPAT}
+)
+target_include_directories(test_title PRIVATE src)
+ptx_configure_target(test_title)
+target_link_libraries(test_title PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS} vterm ${PTX_TEST_SYSTEM_LIBS})
+add_test(NAME title COMMAND test_title)
 
 if(WIN32)
   # git-config-format reader: grammar, errors, and typed [ptx]/[serial] keys.

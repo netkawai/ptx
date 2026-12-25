@@ -2,6 +2,7 @@
 #include "buffer.h"
 #include "ptx.h"
 #include "scrollbar.h"
+#include "title.h"
 
 void layout_init(TerminalApp *app) {
     app->vscrollbar = ptx_scrollbar_new(PTX_ORIENTATION_VERTICAL,
@@ -20,6 +21,23 @@ void layout_free(TerminalApp *app) {
     app->vscrollbar = NULL;
 }
 
+void layout_apply_initial_size(TerminalApp *app, int cols, int rows) {
+    if (!app) return;
+    int gw = app->glyph_w > 0 ? app->glyph_w : 1;
+    int gh = app->glyph_h > 0 ? app->glyph_h : 1;
+    int w = cols * gw + SCROLLBAR_W;
+    int h = rows * gh;
+
+    int usable_w = 0, usable_h = 0;
+    ptx_application_get_usable_size(app->application, &usable_w, &usable_h);
+    if (usable_w > 0 && w > usable_w) w = usable_w;
+    if (usable_h > 0 && h > usable_h) h = usable_h;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+
+    ptx_application_resize(app->application, w, h);
+}
+
 void recompute_layout(TerminalApp *app, int w, int h) {
     app->win_w = w;
     app->win_h = h;
@@ -34,6 +52,7 @@ void recompute_layout(TerminalApp *app, int w, int h) {
 
     app->cols = cols;
     app->rows = rows;
+    terminal_title_update(app);
 
     ptx_mutex_lock(app->vterm_lock);
     vterm_set_size(app->vterm, rows, cols);
