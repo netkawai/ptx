@@ -6,7 +6,8 @@
  * selected text backend.
  *
  * Implementations:
- *   - src/text_sdlttf.c   (Linux/Windows; optional macOS fallback)
+ *   - src/text_stbtt.c    (Linux/POSIX default; vendored stb_truetype header)
+ *   - src/text_sdlttf.c   (Windows; optional fallback on other platforms)
  *   - macos/src/text_coretext.c (macOS default; CoreText/CoreGraphics/CoreFoundation)
  *
  * The public ptx_text.h API is implemented by the selected backend. Only the

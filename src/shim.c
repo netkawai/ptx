@@ -4,9 +4,9 @@
  * High-level code is written against GTK4/libadwaita semantics. Text/font
  * calls (ptx_text_*, ptx_font_*, ptx_layout_*) are implemented by the
  * selected text backend: macos/src/text_coretext.c (macOS default, native
- * CoreText/CoreGraphics) or src/text_sdlttf.c (Linux/Windows and macOS
- * fallback). This file is the only SDL3 backend file besides the selected
- * text backend.
+ * CoreText/CoreGraphics), src/text_stbtt.c (Linux default, stb_truetype), or
+ * src/text_sdlttf.c (Windows and optional fallback). This file is the only
+ * SDL3 backend file besides the selected text backend.
  *
  * Each ptx_* function maps one-to-one onto the upstream call it ports, so a
  * future swap to the real libraries is mechanical:
