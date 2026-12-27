@@ -3,11 +3,12 @@
 Status: **implementation in progress** on branch `feature/windows-11-x64`.
 The CMake Windows build, vcpkg manifest/bootstrap, `PtxPty` abstraction,
 ConPTY + Windows PowerShell backend, Windows entry point, config/font/clipboard
-portability, and Windows test subset are implemented. A Debug and Release build
-with the portable MSVC 14.44 + Windows SDK 10.0.26100 toolchain succeeds and
-all 7 Windows tests pass, including `test_conpty`. Verification of the
-Visual Studio generator preset with a normally installed Build Tools instance
-is still pending (the official installer requires administrator elevation).
+portability, native DirectWrite text rendering, and Windows test subset are
+implemented. A Debug and Release build with the portable MSVC 14.44 + Windows
+SDK 10.0.26100 toolchain succeeds and all 10 Windows tests pass, including
+`test_conpty` and `test_text`. Verification of the Visual Studio generator
+preset with a normally installed Build Tools instance is still pending (the
+official installer requires administrator elevation).
 
 ## Goal
 
@@ -21,8 +22,8 @@ builds and architecture intact. The target is deliberately narrow:
 | Default shell | **Windows PowerShell** (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`), started with `-NoLogo`. Never default to `cmd.exe` / `%ComSpec%`. |
 | Build system | **CMake from the CLI** using the **Visual Studio generator** (`Visual Studio 17 2022` or `Visual Studio 18 2026`, `-A x64`) with **Visual Studio Build Tools** (MSVC + MSBuild). CMake generates `.sln`/`.vcxproj` files in `ms-windows/build/` for optional opening in full Visual Studio; no hand-maintained project files. |
 | IDE | Full Visual Studio is **not required**. Visual Studio Build Tools + CMake CLI is the primary workflow; the full suite can open the generated `ms-windows/build/ptx.sln` later. |
-| Dependencies | SDL3 and SDL3_ttf fetched and built **inside this repo** via vcpkg manifest mode (`ms-windows/vcpkg.json`), integrated through `CMAKE_TOOLCHAIN_FILE`; vcpkg is bootstrapped into `ms-windows/.deps/` at a pinned commit/baseline. No system SDL3 install. |
-| Dependency linkage | vcpkg triplet `x64-windows-static-md`: static SDL3 / SDL3_ttf / freetype, dynamic CRT (`/MD`, `/MDd`). |
+| Dependencies | SDL3 fetched and built **inside this repo** via vcpkg manifest mode (`ms-windows/vcpkg.json`), integrated through `CMAKE_TOOLCHAIN_FILE`; vcpkg is bootstrapped into `ms-windows/.deps/` at a pinned commit/baseline. No system SDL3 install. Text rendering uses native DirectWrite (`dwrite.dll`/`dwrite.lib`); SDL3_ttf is an optional fallback via the `sdl3-ttf` vcpkg feature. |
+| Dependency linkage | vcpkg triplet `x64-windows-static-md`: static SDL3 (plus SDL3_ttf/FreeType only when the optional `sdl3-ttf` feature is enabled), dynamic CRT (`/MD`, `/MDd`). |
 | libvterm | Stays vendored and unchanged; CMake builds it as a separate shared library (`vterm.dll` + `vterm.lib`); `WINDOWS_EXPORT_ALL_SYMBOLS` supplies the Windows exports without editing vendored code. |
 | Session layer | A small platform-neutral `PtxPty` abstraction; POSIX uses `forkpty`, Windows uses ConPTY. |
 | Process entry | `/SUBSYSTEM:WINDOWS` with our own `wWinMain` that attaches to a parent console for CLI output. |
@@ -35,8 +36,9 @@ builds and architecture intact. The target is deliberately narrow:
 In scope for the first Windows milestone:
 
 - Native x64 `ptx.exe` built from the same shared `src/` tree as Linux/macOS.
-- SDL3 + SDL3_ttf rendering, input, clipboard, scrollback, selection, menu, and
-  `?2026` synchronized output.
+- SDL3 rendering with native DirectWrite text (SDL3_ttf optional fallback),
+  input, clipboard, scrollback, selection, menu, and `?2026` synchronized
+  output.
 - A working Windows PowerShell session hosted in ConPTY, with resize, Unicode
   text, Ctrl+C, paste, and clean teardown.
 - A headless test subset that runs on Windows, plus a ConPTY integration test.
@@ -75,11 +77,12 @@ ms-windows/
   build-system.md
   porting-plan.md
 
-  vcpkg.json                # SDL3 + SDL3_ttf manifest, pinned baseline
+  vcpkg.json                # SDL3 manifest (+ optional sdl3-ttf feature), pinned baseline
 
   src/                      # Windows-only code (may include <windows.h>)
     entry.c                 # wWinMain, console attach, UTF-8 argv -> ptx_main
     pty_conpty.c            # PtxPty implementation over ConPTY
+    text_dwrite.c           # native DirectWrite text backend (default)
     win32_compat.c/.h       # UTF-8 <-> UTF-16, env, paths, error text
     serial_win32.c          # "serial not supported on Windows yet" stubs
 

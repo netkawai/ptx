@@ -3,7 +3,14 @@
   "version-string": "0.1.0",
   "builtin-baseline": "8d16c216d5f23070cd9c384273e9d917e35d1835",
   "dependencies": [
-    "sdl3",
-    "sdl3-ttf"
-  ]
+    "sdl3"
+  ],
+  "features": {
+    "sdl3-ttf": {
+      "description": "Optional SDL3_ttf text backend fallback (PTX_TEXT_BACKEND=sdl3_ttf)",
+      "dependencies": [
+        "sdl3-ttf"
+      ]
+    }
+  }
 }

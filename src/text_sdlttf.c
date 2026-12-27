@@ -1,8 +1,9 @@
 /*
  * ptx text backend: SDL3_ttf.
  *
- * Used on Linux and Windows, and optionally on macOS for A/B testing or as a
- * fallback (CMake option -DPTX_TEXT_BACKEND=sdl3_ttf).
+ * Optional fallback on every platform for A/B testing or when requested with
+ * the CMake option -DPTX_TEXT_BACKEND=sdl3_ttf. Default backends are
+ * CoreText on macOS, DirectWrite on Windows, and stb_truetype on Linux.
  */
 
 #include "ptx.h"

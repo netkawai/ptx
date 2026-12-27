@@ -101,7 +101,8 @@ here. Otherwise:
    via `ptx_text_get_layout()`, then appended as coloured text. The selected
    text backend shapes and rasterizes glyphs: native CoreText/CoreGraphics on
    macOS (`macos/src/text_coretext.c`), stb_truetype on Linux
-   (`src/text_stbtt.c`), or SDL3_ttf on Windows and as an optional fallback
+   (`src/text_stbtt.c`), native DirectWrite on Windows
+   (`ms-windows/src/text_dwrite.c`), or SDL3_ttf as an optional fallback
    (`src/text_sdlttf.c`); SDL3 composites the resulting textures.
 
 ## Box-drawing as geometry

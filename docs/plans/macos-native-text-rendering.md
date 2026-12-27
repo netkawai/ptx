@@ -2,7 +2,9 @@
 
 Status: **implemented** (macOS native backend in `macos/src/text_coretext.c`)
 Date: 2026-12-24
-Target: macOS 11.0+ (CoreText/CoreGraphics backend), Linux/Windows continue using SDL3_ttf
+Target: macOS 11.0+ (CoreText/CoreGraphics backend), Linux continues using stb_truetype
+Note: Windows later moved to native DirectWrite as well; see
+`docs/plans/windows-directwrite-text-rendering.md`.
 
 ## 1. Goal and scope
 

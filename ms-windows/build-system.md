@@ -8,9 +8,12 @@ generates a Visual Studio solution (`.sln`) and `.vcxproj` files in the build
 tree, so the project can be opened in the full Visual Studio suite later
 without maintaining a second build definition.
 
-SDL3 and SDL3_ttf are fetched and built inside the repository through **vcpkg
-manifest mode**, integrated with CMake via `CMAKE_TOOLCHAIN_FILE`. The vcpkg
-checkout itself is bootstrapped into `ms-windows/.deps/` at a pinned commit.
+SDL3 is fetched and built inside the repository through **vcpkg manifest
+mode**, integrated with CMake via `CMAKE_TOOLCHAIN_FILE`. The vcpkg checkout
+itself is bootstrapped into `ms-windows/.deps/` at a pinned commit. Text
+rendering uses native DirectWrite (`dwrite.dll` / `dwrite.lib`); SDL3_ttf is
+an optional fallback enabled through the manifest's `sdl3-ttf` feature and
+`-DPTX_TEXT_BACKEND=sdl3_ttf`.
 
 ## Requirements
 
@@ -23,7 +26,7 @@ checkout itself is bootstrapped into `ms-windows/.deps/` at a pinned commit.
 | PowerShell | Windows PowerShell 5.1 (inbox) or PowerShell 7 to run `scripts/*.ps1`. |
 | Git | To clone the pinned vcpkg checkout during dependency bootstrap. |
 | Optional | Full Visual Studio 2022/2026 to open the generated `ms-windows/build/ptx.sln`. |
-| Not required | System vcpkg, preinstalled SDL3/SDL3_ttf, Ninja, MinGW, or a full Visual Studio IDE for CLI builds. |
+| Not required | System vcpkg, preinstalled SDL3 (or SDL3_ttf for the optional fallback), Ninja, MinGW, or a full Visual Studio IDE for CLI builds. |
 
 CMake's Visual Studio generator locates Visual Studio Build Tools just like a
 full Visual Studio installation; with only Build Tools installed,
@@ -68,15 +71,25 @@ registry baseline:
   "version-string": "0.1.0",
   "builtin-baseline": "8d16c216d5f23070cd9c384273e9d917e35d1835",
   "dependencies": [
-    "sdl3",
-    "sdl3-ttf"
-  ]
+    "sdl3"
+  ],
+  "features": {
+    "sdl3-ttf": {
+      "description": "Optional SDL3_ttf text backend fallback (PTX_TEXT_BACKEND=sdl3_ttf)",
+      "dependencies": [
+        "sdl3-ttf"
+      ]
+    }
+  }
 }
 ```
 
 The baseline shown is the vcpkg master commit at the time of writing
 (2026-12-19); pin the actual manifest to the commit chosen when the build
-files are added. `sdl3-ttf` pulls in `freetype` transitively. Its optional
+files are added. The default Windows build uses DirectWrite, so `sdl3-ttf`
+and its transitive `freetype` dependency are not installed by default. Enable
+the `sdl3-ttf` feature (for example with `-DVCPKG_MANIFEST_FEATURES=sdl3-ttf`)
+only when selecting `-DPTX_TEXT_BACKEND=sdl3_ttf` as a fallback. Its optional
 `harfbuzz` and `svg` features are not needed for ptx v1 (basic UTF-8 text and
 box-drawing geometry); enable them later only if shaping/color emoji require
 it.
@@ -87,11 +100,13 @@ Use the vcpkg triplet **`x64-windows-static-md`**:
 
 - `VCPKG_TARGET_ARCHITECTURE x64`
 - `VCPKG_CRT_LINKAGE dynamic` — ptx and dependencies use `/MD` (Debug `/MDd`).
-- `VCPKG_LIBRARY_LINKAGE static` — SDL3, SDL3_ttf, and FreeType are static
-  libraries linked into `ptx.exe`.
+- `VCPKG_LIBRARY_LINKAGE static` — SDL3 (and SDL3_ttf/FreeType when the
+  optional `sdl3-ttf` feature is enabled) are static libraries linked into
+  `ptx.exe`.
 
 This keeps the runtime output to `ptx.exe` plus `vterm.dll` (and Windows system
-DLLs), with no `SDL3.dll` / `SDL3_ttf.dll` / `freetype.dll` deployment.
+DLLs such as `DWrite.dll`), with no `SDL3.dll` / `SDL3_ttf.dll` /
+`freetype.dll` deployment.
 `x64-windows` (dynamic SDL DLLs) and `x64-windows-static` (static CRT) are
 deliberately not used.
 
@@ -133,17 +148,21 @@ variables, `build.ps1`, or `-D` options):
 ```cmake
 if(WIN32)
   find_package(SDL3 CONFIG REQUIRED)
-  find_package(SDL3_ttf CONFIG REQUIRED)
+  # Default: native DirectWrite (dwrite.lib), no SDL3_ttf search.
+  # Only when -DPTX_TEXT_BACKEND=sdl3_ttf:
+  # find_package(SDL3_ttf CONFIG REQUIRED)
 else()
   # existing PkgConfig / config-package fallback for Linux and macOS
 endif()
 ```
 
-The vcpkg-provided `SDL3::SDL3` and `SDL3_ttf::SDL3_ttf` imported targets carry
-include directories, static libraries, and transitive dependencies (FreeType
-and Windows system libraries), so no manual `.lib` list or MSBuild property
-sheet is needed. Move the existing top-level `find_package(PkgConfig REQUIRED)`
-into the non-Windows branch so Windows does not require pkg-config.
+The vcpkg-provided `SDL3::SDL3` (and, for the optional fallback,
+`SDL3_ttf::SDL3_ttf`) imported targets carry include directories, static
+libraries, and transitive dependencies, so no manual `.lib` list or MSBuild
+property sheet is needed. The DirectWrite backend links only the Windows
+system `dwrite.lib` (plus the existing `ole32`/`shell32` libraries). Move the
+existing top-level `find_package(PkgConfig REQUIRED)` into the non-Windows
+branch so Windows does not require pkg-config.
 
 ## `CMakeLists.txt` changes
 
@@ -221,8 +240,8 @@ Details:
 | Runtime | Release `/MD`, Debug `/MDd` (matches `x64-windows-static-md`) |
 | Warnings | `/W4` with targeted disables matching `-Wno-unused-parameter` (for example `/wd4100`); do not introduce new warnings |
 | Preprocessor | `_WIN32_WINNT=0x0A00`, `WINVER=0x0A00`, `UNICODE`, `_UNICODE`, `NOMINMAX`, `PTX_HAVE_SERIAL=0`; `WIN32_LEAN_AND_MEAN` in Windows-only sources |
-| Include dirs | `src/` (already present) and `libvterm/include`; vcpkg supplies SDL3/SDL3_ttf/FreeType includes |
-| Libraries | `vterm`, `SDL3::SDL3`, `SDL3_ttf::SDL3_ttf`, `Threads::Threads`; transitive Windows system libraries come through the imported targets |
+| Include dirs | `src/` (already present) and `libvterm/include`; vcpkg supplies SDL3 includes (and SDL3_ttf/FreeType only for the fallback) |
+| Libraries | `vterm`, `SDL3::SDL3`, `dwrite` (DirectWrite default; `SDL3_ttf::SDL3_ttf` only for the fallback), `Threads::Threads`; transitive Windows system libraries come through the imported targets |
 | Entry point | `ptx.exe`: `wWinMain` in `ms-windows/src/entry.c`; tests: standard `main` |
 | Output | `ms-windows/build/bin/<Configuration>/` for binaries; generated `.sln`/`.vcxproj` at `ms-windows/build/` |
 
@@ -399,14 +418,16 @@ directly.
   pinned vcpkg commit), `cmake --preset windows-x64`, build Debug and Release
   via `cmake --build`, run `ctest -C <Config>`, and smoke-launch `ptx.exe`.
 - No x86, ARM64, or Windows 10 jobs.
-- To upgrade SDL3/SDL3_ttf: bump the vcpkg checkout commit and
-  `builtin-baseline` together, delete `ms-windows/.deps` and
-  `ms-windows/vcpkg_installed`, re-run bootstrap, reconfigure, rebuild, and
-  rerun tests.
+- To upgrade SDL3 (and the optional SDL3_ttf fallback): bump the vcpkg
+  checkout commit and `builtin-baseline` together, delete `ms-windows/.deps`
+  and `ms-windows/vcpkg_installed`, re-run bootstrap, reconfigure, rebuild,
+  and rerun tests.
 - Add `ms-windows/.deps/`, `ms-windows/vcpkg_installed/`, and
   `ms-windows/build/` to `.gitignore` when the build files are added.
 - Do not commit generated `.sln`/`.vcxproj`, dependency installs, or build
   output.
-- Licences remain separated: SDL3/SDL3_ttf/FreeType are fetched as
-  dependencies with their own licences; vendored libvterm keeps its MIT
-  `LICENSE` in `libvterm/`; ptx's own sources remain 0BSD.
+- Licences remain separated: SDL3 (and SDL3_ttf/FreeType when the optional
+  feature is enabled) are fetched as dependencies with their own licences;
+  vendored libvterm keeps its MIT `LICENSE` in `libvterm/`; ptx's own sources
+  remain 0BSD. The default Windows build links the OS-provided `DWrite.dll`
+  system component instead of bundling a font library.

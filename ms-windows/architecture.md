@@ -11,13 +11,18 @@ file-by-file checklist.
    `input.c`, `buffer.c`, `menu.c`, `selection.c`, `config.c`, and the widgets
    remain shared. Platform differences live behind the toolkit/session
    boundary.
-2. **No Win32 types in high-level code.** Only `ms-windows/src/` may include
-   `<windows.h>` or call Win32 APIs; `src/shim.c` remains the only file that
-   names SDL. `terminal.c` and `layout.c` talk to a `PtxPty` object, not to
-   file descriptors, `pid_t`, or `HPCON`.
-3. **Keep the SDL toolkit layer.** The SDL3/SDL3_ttf backend in `src/shim.c`
-   already runs on Windows. The POSIX-only I/O helpers currently mixed into
-   `shim.c` move out so the SDL file stays portable.
+2. **No Win32/DirectWrite types in high-level code.** Only `ms-windows/src/`
+   may include `<windows.h>` or call Win32/DirectWrite APIs;
+   `ms-windows/src/text_dwrite.c` is the only file that names DirectWrite.
+   Text is drawn through the selected backend behind `ptx_text.h`.
+   `terminal.c` and `layout.c` talk to a `PtxPty` object, not to file
+   descriptors, `pid_t`, or `HPCON`.
+3. **Keep the SDL toolkit layer.** The SDL3 window/renderer/scene layer in
+   `src/shim.c` runs on Windows, and text is composited through the SDL3
+   renderer. Windows defaults to native DirectWrite
+   (`ms-windows/src/text_dwrite.c`); SDL3_ttf (`src/text_sdlttf.c`) remains an
+   optional fallback. The POSIX-only I/O helpers move out so `shim.c` stays
+   portable.
 4. **Keep Linux/macOS working.** POSIX `forkpty` moves into a POSIX backend
    behind the same `PtxPty` interface. No POSIX behavior is intended to change.
 5. **Windows 11 x64 only.** No 32-bit or ARM64 variants.
@@ -32,16 +37,20 @@ file-by-file checklist.
         ▼                                 ▼
  ┌──────────────────────┐      ┌──────────────────────────────────────┐
  │ src/shim.c           │      │ POSIX: src/pty_posix.c (forkpty)     │
- │ SDL3 + SDL3_ttf      │      │ Windows: ms-windows/src/pty_conpty.c │
- │ (portable)           │      │          ConPTY + Windows PowerShell │
+ │ SDL3 window/scenes   │      │ Windows: ms-windows/src/pty_conpty.c │
+ │ + selected text      │      │          ConPTY + Windows PowerShell │
+ │ backend (DirectWrite)│      │                                      │
  └──────────────────────┘      └──────────────────────────────────────┘
         ▲                                 ▲
         └──────── Windows-only glue: ms-windows/src/entry.c ───────────┘
 ```
 
-`src/shim.c` remains the only file that includes `<SDL3/SDL.h>` or
-`<SDL3_ttf/SDL_ttf.h>`. Likewise, `ms-windows/src/` is the only place that
-names Win32 APIs.
+`src/shim.c` and the selected text backend files (`macos/src/text_coretext.c`,
+`ms-windows/src/text_dwrite.c`, `src/text_stbtt.c`, `src/text_sdlttf.c`) are
+the only files that include SDL3 headers; `src/text_sdlttf.c` is the only file
+that names SDL3_ttf, and `ms-windows/src/text_dwrite.c` is the only file that
+names DirectWrite. Likewise, `ms-windows/src/` is the only place that names
+Win32 APIs.
 
 ## Session abstraction: `PtxPty`
 
@@ -185,9 +194,16 @@ in order:
 2. `%WINDIR%\Fonts\consola.ttf` (Consolas, inbox on Windows 11)
 3. `%WINDIR%\Fonts\cour.ttf` (Courier New fallback)
 
-`SDL3_ttf` accepts UTF-8 paths on Windows. Box-drawing and braille are still
-drawn as geometry by `boxdraw.c`, so the font choice only affects ordinary
-text.
+The DirectWrite backend converts UTF-8 paths to UTF-16 with
+`MultiByteToWideChar` (`ptx_win32_utf8_to_utf16`), loads the face with
+`IDWriteFactory::CreateFontFileReference` / `CreateFontFace`, derives cell
+metrics from `IDWriteFontFace::GetMetrics` and advances from
+`GetDesignGlyphMetrics`, and rasterizes glyph runs with
+`IDWriteFactory2::CreateGlyphRunAnalysis` / `CreateAlphaTexture` into an
+alpha coverage bitmap. SDL3 uploads that bitmap as a texture and composites
+it with `SDL_RenderTexture`; SDL3_ttf (optional fallback) also accepts UTF-8
+paths on Windows. Box-drawing and braille are still drawn as geometry by
+`boxdraw.c`, so the font choice only affects ordinary text.
 
 ### Clipboard and newlines
 

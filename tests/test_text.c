@@ -1,7 +1,8 @@
 /*
  * Text backend tests: font loading, layout measurement, and CPU-scene
  * rasterization through whichever backend was selected (CoreText on macOS,
- * stb_truetype on Linux, SDL3_ttf on Windows or when explicitly requested).
+ * stb_truetype on Linux, DirectWrite on Windows, or SDL3_ttf when explicitly
+ * requested).
  *
  * Runs headless with SDL's dummy video driver; no PTY, no shell.
  */

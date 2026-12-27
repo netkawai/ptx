@@ -19,7 +19,7 @@ installed Build Tools instance is still pending.
 | `src/terminal.c` | `_POSIX_C_SOURCE`, `forkpty`, `access`, `execl`, `setenv`, `kill`, `waitpid`, fd reads/writes, shell fallback list. | Split into shared reader/normaliser/callbacks and `PtxPty` calls. Move spawn/write/resize/kill into `src/pty_posix.c`; Windows uses `ms-windows/src/pty_conpty.c`. Shell selection becomes platform-specific (Windows PowerShell on Windows). |
 | `src/terminal.h` | Comments and API assume `app->pty_master`; `terminal_write` mentions EAGAIN. | Update comments; keep `terminal_spawn`, `terminal_start_reader`, `terminal_write`, `terminal_free` signatures (they operate on `TerminalApp`). |
 | `src/layout.c` | `ptx_io_set_winsize(app->pty_master, ...)`. | Call `ptx_pty_resize(app->pty, ...)`. |
-| `src/shim.c` | `_POSIX_C_SOURCE`, `<unistd.h>`, `<fcntl.h>`, `<sys/ioctl.h>`, `pipe`, `open`, `close`, `fcntl`, `ioctl`, `read`, `write`; uses `strdup`. | Move the POSIX fd helpers (`ptx_io_*`) to `src/io_posix.c` (compiled on POSIX only). Keep `shim.c` SDL3/SDL3_ttf-only and portable; use `ptx_strdup` instead of `strdup`. |
+| `src/shim.c` | `_POSIX_C_SOURCE`, `<unistd.h>`, `<fcntl.h>`, `<sys/ioctl.h>`, `pipe`, `open`, `close`, `fcntl`, `ioctl`, `read`, `write`; uses `strdup`. | Move the POSIX fd helpers (`ptx_io_*`) to `src/io_posix.c` (compiled on POSIX only). Keep `shim.c` SDL3-only and portable; text lives in the selected backend (`ms-windows/src/text_dwrite.c` on Windows); use `ptx_strdup` instead of `strdup`. |
 | `src/ptx_io.h` / `src/ptx.h` | Declares POSIX fd I/O as toolkit API. | Keep for POSIX serial/tests; add a separate platform-neutral `PtxPty` header rather than forcing ConPTY handles through `int fd`. |
 | `src/main.c` | `<signal.h>`, `pid_t` fields, hardcoded Linux/macOS font paths, unconditional serial calls, `main()` entry. | Expose `ptx_main(argc, argv)`; add Windows font resolver and config path hooks; guard/reject serial on Windows with a clear message; POSIX keeps `main()`. Windows entry lives in `ms-windows/src/entry.c`. |
 | `src/config.c` / `src/config.h` | `_GNU_SOURCE`, `getline`, `fmemopen`, `strdup`, `strndup`, `HOME`, `XDG_CONFIG_HOME`, `/etc/ptx/config`, `fopen` with UTF-8 paths. | Add portable string/line helpers (`ptx_strdup`, `ptx_strndup`, portable line reader over `FILE *`/memory); Windows config discovery via `%APPDATA%`/`%ProgramData%`; UTF-8-safe file open (`_wfopen`); keep parser grammar and keys unchanged. |
@@ -61,19 +61,20 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 - Add `ms-windows/vcpkg.json`, `CMakePresets.json` (`windows-x64` preset), and
   `scripts/bootstrap-deps.ps1`, `scripts/build.ps1`, `scripts/test.ps1`.
 - Extend the root `CMakeLists.txt` with `if(WIN32)`: Windows x64 guard,
-  `find_package(SDL3 CONFIG REQUIRED)` / `find_package(SDL3_ttf CONFIG REQUIRED)`,
+  `find_package(SDL3 CONFIG REQUIRED)` (and `find_package(SDL3_ttf CONFIG
+  REQUIRED)` only for the optional `sdl3_ttf` fallback),
   `WINDOWS_EXPORT_ALL_SYMBOLS ON` for `vterm`, and a shared runtime output
   directory. Move `find_package(PkgConfig REQUIRED)` into the non-Windows
   branch.
 - Configure with the Visual Studio generator (`Visual Studio 17 2022`, `-A x64`
   via the preset) so CMake generates `ms-windows/build/ptx.sln` and
-  `.vcxproj` files; vcpkg installs SDL3/SDL3_ttf into
-  `ms-windows/vcpkg_installed/` through the toolchain.
+  `.vcxproj` files; vcpkg installs SDL3 into
+  `ms-windows/vcpkg_installed/` through the toolchain (SDL3_ttf only when the
+  `sdl3-ttf` feature is enabled).
 - Build `vterm.dll` + `vterm.lib` from unmodified vendored libvterm.
 - Exit criteria: `cmake --preset windows-x64` and `cmake --build` succeed with
   Visual Studio Build Tools; `ms-windows/build/ptx.sln` exists; `vterm.dll`
-  links; a minimal test target includes SDL3/SDL3_ttf and calls
-  `SDL_GetVersion()`.
+  links; a minimal test target includes SDL3 and calls `SDL_GetVersion()`.
 
 ### Phase 2 — Source portability, entry point, and SDL window (implemented)
 
@@ -131,6 +132,9 @@ Small, shared helpers avoid scattering `#ifdef _WIN32` through the app:
 | `test_widgets` | Yes | Pure widget model. |
 | `test_scrollbar` | Yes | SDL dummy video driver. |
 | `test_boxdraw` | Yes | SDL dummy video driver. |
+| `test_text` | Yes | Backend-neutral font/layout/CPU-scene test; exercises the native DirectWrite backend on Windows. |
+| `test_title` | Yes | SDL dummy video driver. |
+| `test_buffer` | Yes | SDL dummy video driver. |
 | `test_config` | Yes | The `/dev/ttyS1` fixture is only parsed as a string (never opened); port config path helpers and the test runs. |
 | `test_blink` | Yes | Replace hardcoded Linux font path with shared Windows font resolver. |
 | `test_conpty` (new) | Yes | Implemented: spawns Windows PowerShell via ConPTY, waits for prompt, checks output marker, resizes, tears down. |

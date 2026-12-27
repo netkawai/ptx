@@ -6,9 +6,10 @@
  * selected text backend.
  *
  * Implementations:
- *   - src/text_stbtt.c    (Linux/POSIX default; vendored stb_truetype header)
- *   - src/text_sdlttf.c   (Windows; optional fallback on other platforms)
- *   - macos/src/text_coretext.c (macOS default; CoreText/CoreGraphics/CoreFoundation)
+ *   - src/text_stbtt.c          (Linux/POSIX default; vendored stb_truetype)
+ *   - macos/src/text_coretext.c (macOS default; CoreText/CoreGraphics)
+ *   - ms-windows/src/text_dwrite.c (Windows default; native DirectWrite)
+ *   - src/text_sdlttf.c         (optional SDL3_ttf fallback on any platform)
  *
  * The public ptx_text.h API is implemented by the selected backend. Only the
  * scene/application code in shim.c needs the extra hooks below.
