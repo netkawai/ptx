@@ -9,10 +9,14 @@ Cache layout (default: %LOCALAPPDATA%\ptx\qemu-arm):
   qemu\qemu-system-arm.exe  extracted QEMU (with 7-Zip)
   alpine\vmlinuz-lts        Alpine ARMv7 generic (multi-platform) kernel
   alpine\initramfs-lts      matching initramfs
+  alpine\initramfs-lts-ptx  initramfs + overlay /init that runs
+                            `busybox --install -s`, mounts /proc /sys /dev
+                            and then execs /bin/sh
 
-The guest boots with `rdinit=/bin/sh` so the ARMv7 serial console (ttyAMA0)
-drops straight to a busybox shell; the boot log and shell appear on COM3 in
-ptx.
+The guest boots with its ARMv7 serial console (ttyAMA0) dropping straight to
+a busybox shell; the boot log and shell appear on COM3 in ptx.  The overlay
+init installs the busybox applet symlinks and mounts procfs, so
+`cat /proc/version`, `uname -m` and the other standard busybox commands work.
 
 Serial wiring (existing null-modem pair COM3 <-> COM4; either end works):
   QEMU's Windows host-serial chardev asks for a DCB via CommConfigDialogA().
@@ -61,6 +65,7 @@ $installer = Join-Path $CacheDir 'qemu-w64-setup.exe'
 $alpineDir = Join-Path $CacheDir 'alpine'
 $kernel = Join-Path $alpineDir 'vmlinuz-lts'
 $initrd = Join-Path $alpineDir 'initramfs-lts'
+$initrdPtx = Join-Path $alpineDir 'initramfs-lts-ptx'
 New-Item -ItemType Directory -Force -Path $alpineDir | Out-Null
 
 function Find-7Zip {
@@ -98,6 +103,63 @@ function Quote-Arg([string]$Value) {
     return '"' + ($Value -replace '"', '\"') + '"'
 }
 
+# Append an overlay cpio archive with a custom /init to the Alpine initramfs.
+# The minimal initramfs has /bin/busybox but no applet symlinks; the overlay
+# /init runs `busybox --install -s` before starting the shell so `cat`, `uname`
+# and friends are on PATH.
+function Write-CpioEntry($stream, [string]$name, [byte[]]$data, [uint32]$mode) {
+    $ascii = [System.Text.Encoding]::ASCII
+    $nameBytes = $ascii.GetBytes($name)
+    $header = '070701' +
+        ('{0:x8}' -f 1) + ('{0:x8}' -f $mode) + ('{0:x8}' -f 0) +
+        ('{0:x8}' -f 0) + ('{0:x8}' -f 1) + ('{0:x8}' -f 0) +
+        ('{0:x8}' -f $data.Length) + ('{0:x8}' -f 0) + ('{0:x8}' -f 0) +
+        ('{0:x8}' -f 0) + ('{0:x8}' -f 0) +
+        ('{0:x8}' -f ($nameBytes.Length + 1)) + ('{0:x8}' -f 0)
+    $hb = $ascii.GetBytes($header)
+    $stream.Write($hb, 0, $hb.Length)
+    $stream.Write($nameBytes, 0, $nameBytes.Length)
+    $stream.WriteByte(0)
+    while (($stream.Position % 4) -ne 0) { $stream.WriteByte(0) }
+    if ($data.Length -gt 0) { $stream.Write($data, 0, $data.Length) }
+    while (($stream.Position % 4) -ne 0) { $stream.WriteByte(0) }
+}
+
+function Build-PtxInitramfs([string]$Source, [string]$Dest) {
+    if ((Test-Path $Dest) -and -not $ForceDownload -and
+        ((Get-Item $Dest).LastWriteTime -ge (Get-Item $Source).LastWriteTime)) {
+        Write-Host "Using cached initramfs overlay: $Dest"
+        return
+    }
+    $scriptText = "#!/bin/sh`n/bin/busybox --install -s`nmount -t proc proc /proc`nmount -t sysfs sysfs /sys`nmount -t devtmpfs devtmpfs /dev 2>/dev/null`nexec /bin/sh`n"
+    $data = [System.Text.Encoding]::ASCII.GetBytes($scriptText)
+    $overlayStream = New-Object System.IO.MemoryStream
+    Write-CpioEntry $overlayStream 'init' $data 0x81ED
+    Write-CpioEntry $overlayStream 'TRAILER!!!' ([byte[]]@()) 0
+    $overlay = $overlayStream.ToArray()
+
+    $inBytes = [System.IO.File]::ReadAllBytes($Source)
+    $inStream = New-Object System.IO.MemoryStream(,$inBytes)
+    $gzIn = New-Object System.IO.Compression.GZipStream(
+        $inStream, [System.IO.Compression.CompressionMode]::Decompress)
+    $rawStream = New-Object System.IO.MemoryStream
+    $gzIn.CopyTo($rawStream)
+    $gzIn.Dispose()
+    $raw = $rawStream.ToArray()
+
+    $combined = New-Object byte[] ($raw.Length + $overlay.Length)
+    [Array]::Copy($raw, 0, $combined, 0, $raw.Length)
+    [Array]::Copy($overlay, 0, $combined, $raw.Length, $overlay.Length)
+
+    $outStream = New-Object System.IO.MemoryStream
+    $gzOut = New-Object System.IO.Compression.GZipStream(
+        $outStream, [System.IO.Compression.CompressionMode]::Compress)
+    $gzOut.Write($combined, 0, $combined.Length)
+    $gzOut.Dispose()
+    [System.IO.File]::WriteAllBytes($Dest, $outStream.ToArray())
+    Write-Host "Built initramfs overlay: $Dest"
+}
+
 if (-not $NoDownload) {
     if (-not (Test-Path $qemuExe)) {
         Download-File $QemuUrl $installer
@@ -121,6 +183,7 @@ if (-not $NoDownload) {
         }
     }
 }
+Build-PtxInitramfs $initrd $initrdPtx
 
 $qemuOut = Join-Path $CacheDir 'qemu-stdout.log'
 $qemuErr = Join-Path $CacheDir 'qemu-stderr.log'
@@ -131,8 +194,8 @@ $commonArgs = @(
     '-cpu', 'cortex-a15',
     '-m', "$RamMb",
     '-kernel', $kernel,
-    '-initrd', $initrd,
-    '-append', 'console=ttyAMA0 rdinit=/bin/sh',
+    '-initrd', $initrdPtx,
+    '-append', 'console=ttyAMA0',
     '-display', 'none',
     '-monitor', 'none'
 )
@@ -201,7 +264,7 @@ try {
     }
 
     Write-Host "Run ptx: ms-windows\build-portable\bin\ptx.exe --serial $PtxPort"
-    Write-Host 'In the minimal Alpine initramfs shell, try: /bin/busybox --install -s; uname -m'
+    Write-Host 'Try: cat /proc/version'
     Write-Host 'Press Ctrl+C to stop QEMU.'
 
     $buf = New-Object byte[] 4096

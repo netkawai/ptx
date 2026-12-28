@@ -47,13 +47,13 @@ Implement the Win32 serial backend behind the existing `serial.h` API and the
   echoed `Hello COM4 echo test\r\n` byte-for-byte.
 - `ptx --serial-info COM4` reports the requested settings.
 - QEMU ARMv7 test: `scripts/diagnostics/qemu-arm/run-qemu-arm.ps1` downloads
-  QEMU for Windows and Alpine ARMv7 `vmlinuz-lts` + `initramfs-lts`, boots
-  `-M virt -cpu cortex-a15` with `rdinit=/bin/sh`, and connects QEMU's serial
-  console to COM4 while `ptx --serial COM3` runs on the other end. ptx showed
-  the full Alpine Linux 7.3.9-0-lts boot log, `/bin/sh` prompt and window title
-  `serial - COM3 - 80x24`; typed `uname -m` reached the guest (`uname` is not
-  symlinked in the minimal initramfs shell; use `/bin/busybox uname -m` or
-  `/bin/busybox --install -s` first).
+  QEMU for Windows and Alpine ARMv7 `vmlinuz-lts` + `initramfs-lts`, appends
+  an overlay `/init` (runs `busybox --install -s`, mounts `/proc`, `/sys`,
+  `/dev`, then execs `/bin/sh`), boots `-M virt -cpu cortex-a15`, and connects
+  QEMU's serial console to COM4 while `ptx --serial COM3` runs on the other
+  end. ptx showed the full Alpine Linux 7.3.9-0-lts boot log, `/bin/sh` prompt
+  and window title `serial - COM3 - 80x24`; typing `cat /proc/version` in ptx
+  returned `Linux version 7.3.9-0-lts (buildozer@build-3-25-armv7) ... #1-Alpine SMP 2026-12-15 07:12:22`.
 
 ## Notes
 
