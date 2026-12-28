@@ -3,12 +3,13 @@
 Status: **implementation in progress** on branch `feature/windows-11-x64`.
 The CMake Windows build, vcpkg manifest/bootstrap, `PtxPty` abstraction,
 ConPTY + Windows PowerShell backend, Windows entry point, config/font/clipboard
-portability, native DirectWrite text rendering, and Windows test subset are
-implemented. A Debug and Release build with the portable MSVC 14.44 + Windows
-SDK 10.0.26100 toolchain succeeds and all 10 Windows tests pass, including
-`test_conpty` and `test_text`. Verification of the Visual Studio generator
-preset with a normally installed Build Tools instance is still pending (the
-official installer requires administrator elevation).
+portability, native DirectWrite text rendering, the Windows serial backend
+(`--serial` / `--serial-info`), and Windows test subset are implemented. A
+Release build with the portable MSVC 14.44 + Windows SDK 10.0.26100 toolchain
+succeeds and all 11 Windows tests pass, including `test_conpty`,
+`test_serial_win32` and `test_text`. Verification of the Visual Studio
+generator preset with a normally installed Build Tools instance is still
+pending (the official installer requires administrator elevation).
 
 ## Goal
 
@@ -29,7 +30,7 @@ builds and architecture intact. The target is deliberately narrow:
 | Process entry | `/SUBSYSTEM:WINDOWS` with our own `wWinMain` that attaches to a parent console for CLI output. |
 | Config location | `--config` > `%PTX_CONFIG%` > `%APPDATA%\ptx\config`; `%ProgramData%\ptx\config` is read first as the system-wide base. |
 | Font | Cascadia Mono if present, otherwise Consolas, then Courier New. |
-| Serial | **Deferred.** `serial.c` is POSIX `termios`; `--serial` / `--serial-info` are not part of the first Windows milestone. |
+| Serial | **Implemented** in `ms-windows/src/serial_win32.c` over Win32 COM ports (`CreateFileW` + DCB/COMMTIMEOUTS). `--serial COMx` and `--serial-info COMx` work; the `PtxPty` session layer wraps serial handles alongside ConPTY. |
 
 ## Scope
 
@@ -41,7 +42,9 @@ In scope for the first Windows milestone:
   output.
 - A working Windows PowerShell session hosted in ConPTY, with resize, Unicode
   text, Ctrl+C, paste, and clean teardown.
-- A headless test subset that runs on Windows, plus a ConPTY integration test.
+- Serial-port sessions over Win32 COM ports (`--serial COMx`, `--serial-info
+  COMx`), sharing the reader thread and libvterm screen with ConPTY.
+- A headless test subset that runs on Windows, plus ConPTY and serial tests.
 - Reproducible in-repo dependency bootstrap and a CMake CLI build through Visual
   Studio Build Tools; the generated `.sln`/`.vcxproj` can be opened in full
   Visual Studio if installed.
@@ -49,8 +52,6 @@ In scope for the first Windows milestone:
 Out of scope for the first milestone:
 
 - Windows 11 ARM64 and x86; Windows 10.
-- Serial/UART support (a later Win32 `DCB` backend can be added behind the same
-  session boundary).
 - Installers, MSIX packaging, auto-update, settings UI, tabs, or shell profiles.
 - PowerShell 7 (`pwsh.exe`) as the default. It is not inbox on Windows 11; an
   explicit override hook is described in [conpty.md](conpty.md).
@@ -81,10 +82,11 @@ ms-windows/
 
   src/                      # Windows-only code (may include <windows.h>)
     entry.c                 # wWinMain, console attach, UTF-8 argv -> ptx_main
-    pty_conpty.c            # PtxPty implementation over ConPTY
+    pty_conpty.c            # PtxPty implementation over ConPTY and serial handles
+    win32_pty.h             # ptx_pty_from_serial() for the Windows session layer
     text_dwrite.c           # native DirectWrite text backend (default)
     win32_compat.c/.h       # UTF-8 <-> UTF-16, env, paths, error text
-    serial_win32.c          # "serial not supported on Windows yet" stubs
+    serial_win32.c          # Win32 serial backend (DCB, COMMTIMEOUTS, --serial)
 
   scripts/
     bootstrap-deps.ps1      # clone pinned vcpkg and bootstrap vcpkg.exe
@@ -118,5 +120,6 @@ root `CMakeLists.txt` compiles it together with `ms-windows/src/` on Windows.
 4. **Shell exit.** For parity with POSIX, closing the shell leaves the ptx
    window open showing the final screen; auto-closing the window is a separate
    product decision.
-5. **Serial.** Deferred for Windows v1 rather than ported to Win32 `DCB` in the
-   first pass.
+5. **Serial.** Implemented with a Win32 `DCB` backend (`serial_win32.c`) and
+   `tests/test_serial_win32.c`. QEMU ARMv7 serial testing is scripted in
+   `scripts/diagnostics/qemu-arm/run-qemu-arm.ps1` (QEMU on COM4, ptx on COM3).
