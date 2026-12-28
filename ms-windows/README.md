@@ -93,6 +93,7 @@ ms-windows/
     build.ps1               # CMake configure + build via Visual Studio generator
     build-portable.ps1      # non-admin portable MSVC/SDK + Ninja fallback
     test.ps1                # run ctest for the Windows test subset
+    run-qemu-arm.ps1        # download QEMU + Alpine ARMv7 kernel and boot COM4
 
   .deps/                    # generated, gitignored (vcpkg checkout)
   vcpkg_installed/          # generated, gitignored (manifest install)
@@ -122,4 +123,4 @@ root `CMakeLists.txt` compiles it together with `ms-windows/src/` on Windows.
    product decision.
 5. **Serial.** Implemented with a Win32 `DCB` backend (`serial_win32.c`) and
    `tests/test_serial_win32.c`. QEMU ARMv7 serial testing is scripted in
-   `scripts/diagnostics/qemu-arm/run-qemu-arm.ps1` (QEMU on COM4, ptx on COM3).
+   `ms-windows/scripts/run-qemu-arm.ps1` (QEMU on COM4, ptx on COM3).

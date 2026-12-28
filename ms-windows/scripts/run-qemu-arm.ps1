@@ -29,13 +29,13 @@ Serial wiring (existing null-modem pair COM3 <-> COM4; either end works):
   Properties dialog; needs a driver that accepts the dialog's DCB).
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\diagnostics\qemu-arm\run-qemu-arm.ps1
+  powershell -ExecutionPolicy Bypass -File ms-windows\scripts\run-qemu-arm.ps1
   # then in another terminal:
   ms-windows\build-portable\bin\ptx.exe --serial COM3
 
 .EXAMPLE
   # non-interactive smoke test: run QEMU for 15 seconds and exit
-  powershell -ExecutionPolicy Bypass -File scripts\diagnostics\qemu-arm\run-qemu-arm.ps1 -Seconds 15
+  powershell -ExecutionPolicy Bypass -File ms-windows\scripts\run-qemu-arm.ps1 -Seconds 15
 #>
 param(
     [string]$CacheDir = '',

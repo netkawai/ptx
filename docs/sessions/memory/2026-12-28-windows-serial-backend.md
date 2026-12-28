@@ -46,7 +46,7 @@ Implement the Win32 serial backend behind the existing `serial.h` API and the
 - Simple loopback check: `serial_echo.exe COM3` + .NET `SerialPort COM4`
   echoed `Hello COM4 echo test\r\n` byte-for-byte.
 - `ptx --serial-info COM4` reports the requested settings.
-- QEMU ARMv7 test: `scripts/diagnostics/qemu-arm/run-qemu-arm.ps1` downloads
+- QEMU ARMv7 test: `ms-windows/scripts/run-qemu-arm.ps1` downloads
   QEMU for Windows and Alpine ARMv7 `vmlinuz-lts` + `initramfs-lts`, appends
   an overlay `/init` (runs `busybox --install -s`, mounts `/proc`, `/sys`,
   `/dev`, then execs `/bin/sh`), boots `-M virt -cpu cortex-a15`, and connects
@@ -64,5 +64,5 @@ Implement the Win32 serial backend behind the existing `serial.h` API and the
   therefore opens COM4 via .NET `SerialPort` (a valid DCB) and bridges it to a
   loopback TCP chardev for QEMU. Either COM port in the null-modem pair works;
   the script defaults to QEMU on COM4 and ptx on COM3.
-- `scripts/diagnostics/qemu-arm/run-qemu-arm.ps1` caches downloads under
+- `ms-windows/scripts/run-qemu-arm.ps1` caches downloads under
   `%LOCALAPPDATA%\ptx\qemu-arm` and needs 7-Zip to extract the QEMU installer.
