@@ -207,10 +207,10 @@ static void usage(FILE *out) {
     fprintf(out,
         "usage: ptx [--serial DEV] [--config PATH]\n"
         "\n"
-        "  --serial DEV      open DEV instead of running $SHELL. DEV is any\n"
-        "                    character device: a UART (/dev/ttyS0), a USB\n"
-        "                    adapter (/dev/ttyUSB0) or a host PTY such as\n"
-        "                    build/vm/com2.pty from the QEMU test VM.\n"
+        "  --serial DEV      open DEV instead of running $SHELL. DEV is a\n"
+        "                    serial device: a UART (/dev/ttyS0), a USB adapter\n"
+        "                    (/dev/ttyUSB0), a Windows COM port (COM4), or a\n"
+        "                    host PTY such as build/vm/com2.pty.\n"
         "                    Port settings come from [serial] in the config.\n"
         "  --config PATH     read PATH instead of $PTX_CONFIG, then\n"
         "                    $XDG_CONFIG_HOME/ptx/config (~/.config/ptx/config),\n"
@@ -222,7 +222,6 @@ static void usage(FILE *out) {
         "  -h, --help        show this help\n");
 }
 
-#ifndef _WIN32
 /* --serial-info: report what the device really applied, so a real UART can
  * be checked from the shell (the unit tests use the same read-back API). */
 static int probe_serial(const char *path, const PtxSerialConfig *cfg) {
@@ -260,7 +259,6 @@ static int probe_serial(const char *path, const PtxSerialConfig *cfg) {
     ptx_io_close(fd);
     return 0;
 }
-#endif /* !_WIN32 */
 
 /* Whether @arg is exactly @name or starts with "@name=". */
 static bool is_option(const char *arg, const char *name) {
@@ -408,15 +406,6 @@ int ptx_main(int argc, char *argv[]) {
     opts.serial.parity        = config.parity;
     opts.serial.hardware_flow = config.hardware_flow;
 
-#ifdef _WIN32
-    if (opts.serial_path || opts.info_path) {
-        fprintf(stderr, "ptx: serial ports are not supported on Windows yet\n");
-        g_config_serial_path = NULL;
-        ptx_config_free_values(&config);
-        ptx_config_finish();
-        return 2;
-    }
-#else
     if (opts.info_path) {
         int rc = probe_serial(opts.info_path, &opts.serial);
         g_config_serial_path = NULL;     /* owned by config, freed below */
@@ -424,7 +413,6 @@ int ptx_main(int argc, char *argv[]) {
         ptx_config_finish();
         return rc;
     }
-#endif
 
     TerminalApp app = { .running = true };
     /* DECTCEM starts visible; the reader's callbacks update it from the

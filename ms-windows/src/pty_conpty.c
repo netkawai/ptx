@@ -11,6 +11,7 @@
 #include "ptx_pty.h"
 #include "ptx_platform.h"
 #include "win32_compat.h"
+#include "win32_pty.h"
 
 #define PTX_CONPTY_QUEUE_CAP (1024u * 1024u)
 #define PTX_READ_CHUNK 4096
@@ -21,6 +22,8 @@ struct PtxPty {
     HANDLE output_read;
     HANDLE process;
     HANDLE writer_thread;
+    bool is_serial;
+    HANDLE serial_handle;
 
     CRITICAL_SECTION lock;
     CONDITION_VARIABLE cond;
@@ -461,13 +464,28 @@ PtxPty *ptx_pty_from_fd(int fd) {
     return NULL;
 }
 
+PtxPty *ptx_pty_from_serial(HANDLE serial_handle) {
+    if (!serial_handle || serial_handle == INVALID_HANDLE_VALUE)
+        return NULL;
+    PtxPty *pty = calloc(1, sizeof(*pty));
+    if (!pty) return NULL;
+    InitializeCriticalSection(&pty->lock);
+    InitializeConditionVariable(&pty->cond);
+    pty->is_serial = true;
+    pty->serial_handle = serial_handle;
+    pty->eof = 0;
+    return pty;
+}
+
 /* ---- Read / write / resize ------------------------------------------ */
 
 PtxPtyReadResult ptx_pty_read(PtxPty *pty, size_t max,
                               void **bytes, PtxError **error) {
     if (bytes) *bytes = NULL;
-    if (!pty || pty->output_read == INVALID_HANDLE_VALUE ||
-        pty->output_read == NULL)
+    if (!pty) return PTX_PTY_READ_EOF;
+    if (!pty->is_serial &&
+        (pty->output_read == INVALID_HANDLE_VALUE ||
+         pty->output_read == NULL))
         return PTX_PTY_READ_EOF;
 
     if (max == 0) max = 1;
@@ -475,22 +493,39 @@ PtxPtyReadResult ptx_pty_read(PtxPty *pty, size_t max,
 
     unsigned char buf[PTX_READ_CHUNK];
     DWORD n = 0;
-    if (!ReadFile(pty->output_read, buf, (DWORD)max, &n, NULL)) {
+    BOOL read_ok;
+    if (pty->is_serial) {
+        if (!pty->serial_handle ||
+            InterlockedCompareExchange(&pty->eof, 0, 0) != 0)
+            return PTX_PTY_READ_EOF;
+        read_ok = ReadFile(pty->serial_handle, buf, (DWORD)max, &n, NULL);
+    } else {
+        read_ok = ReadFile(pty->output_read, buf, (DWORD)max, &n, NULL);
+    }
+    if (!read_ok) {
         DWORD err = GetLastError();
         if (err == ERROR_BROKEN_PIPE || err == ERROR_PIPE_NOT_CONNECTED ||
-            err == ERROR_NO_DATA || err == ERROR_OPERATION_ABORTED)
+            err == ERROR_NO_DATA || err == ERROR_OPERATION_ABORTED ||
+            (pty->is_serial &&
+             (err == ERROR_DEVICE_REMOVED ||
+              err == ERROR_DEVICE_NOT_CONNECTED ||
+              InterlockedCompareExchange(&pty->eof, 0, 0) != 0)))
             return PTX_PTY_READ_EOF;
         char *msg = ptx_win32_format_error((unsigned long)err);
         if (error && !*error) {
             char out[512];
-            snprintf(out, sizeof(out), "ReadFile(ConPTY): %s (error %lu)",
+            snprintf(out, sizeof(out), "ReadFile(%s): %s (error %lu)",
+                     pty->is_serial ? "serial" : "ConPTY",
                      msg ? msg : "unknown error", (unsigned long)err);
             *error = ptx_error_new(PTX_ERROR_DOMAIN_IO, out);
         }
         free(msg);
         return PTX_PTY_READ_ERROR;
     }
-    if (n == 0) return PTX_PTY_READ_EOF;
+    /* Serial immediate-return mode reports "nothing yet" as 0 bytes; a
+     * ConPTY pipe returning 0 means the shell side closed. */
+    if (n == 0)
+        return pty->is_serial ? PTX_PTY_READ_AGAIN : PTX_PTY_READ_EOF;
 
     void *chunk = ptx_bytes_new(buf, (size_t)n);
     if (!chunk) {
@@ -504,6 +539,37 @@ PtxPtyReadResult ptx_pty_read(PtxPty *pty, size_t max,
 
 size_t ptx_pty_write(PtxPty *pty, const void *data, size_t len) {
     if (!pty || !data || len == 0) return 0;
+
+    if (pty->is_serial) {
+        if (!pty->serial_handle ||
+            InterlockedCompareExchange(&pty->eof, 0, 0) != 0)
+            return 0;
+        const unsigned char *p = data;
+        size_t done = 0;
+        ULONGLONG start = GetTickCount64();
+        while (done < len) {
+            size_t remain = len - done;
+            DWORD want = (DWORD)(remain > 0x10000u ? 0x10000u : remain);
+            DWORD wrote = 0;
+            if (!WriteFile(pty->serial_handle, p + done, want, &wrote, NULL)) {
+                DWORD err = GetLastError();
+                if (err != ERROR_OPERATION_ABORTED && err != ERROR_TIMEOUT) {
+                    char *msg = ptx_win32_format_error((unsigned long)err);
+                    ptx_warning("Serial write failed: %s",
+                                msg ? msg : "unknown error");
+                    free(msg);
+                }
+                break;
+            }
+            if (wrote == 0) {
+                if (GetTickCount64() - start > 5000ULL) break;
+                Sleep(1);
+                continue;
+            }
+            done += wrote;
+        }
+        return done;
+    }
 
     EnterCriticalSection(&pty->lock);
     if (pty->closing || pty->writer_stop || pty->writer_dead ||
@@ -566,6 +632,16 @@ void ptx_pty_shutdown(PtxPty *pty) {
     if (!pty || pty->shutdown_done) return;
     pty->shutdown_done = true;
 
+    if (pty->is_serial) {
+        EnterCriticalSection(&pty->lock);
+        pty->closing = true;
+        InterlockedExchange(&pty->eof, 1);
+        LeaveCriticalSection(&pty->lock);
+        if (pty->serial_handle)
+            CancelIoEx(pty->serial_handle, NULL);
+        return;
+    }
+
     EnterCriticalSection(&pty->lock);
     pty->closing = true;
     pty->writer_stop = true;
@@ -610,6 +686,10 @@ void ptx_pty_free(PtxPty *pty) {
     if (pty->output_read) {
         CloseHandle(pty->output_read);
         pty->output_read = NULL;
+    }
+    if (pty->serial_handle) {
+        CloseHandle(pty->serial_handle);
+        pty->serial_handle = NULL;
     }
     if (pty->queue) {
         free(pty->queue);

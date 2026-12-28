@@ -136,8 +136,7 @@ function(ptx_configure_target target)
       WINVER=0x0A00
       UNICODE
       _UNICODE
-      NOMINMAX
-      PTX_HAVE_SERIAL=0)
+      NOMINMAX)
     if(MSVC)
       target_compile_options(${target} PRIVATE /utf-8 /W4 /wd4100)
     endif()
@@ -388,7 +387,6 @@ if(WIN32)
     src/serial_common.c
     src/shim.c
     ${PTX_TEXT_SOURCES}
-    ms-windows/src/serial_win32.c
     ms-windows/src/win32_compat.c
   )
   target_include_directories(test_config PRIVATE src)
@@ -428,6 +426,28 @@ if(WIN32)
   target_link_libraries(test_conpty PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
     vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
   add_test(NAME conpty COMMAND test_conpty)
+
+  # Windows serial backend over the virtual COM pair (COM4 <-> COM3 by
+  # default). Skips cleanly when the ports are not present.
+  add_executable(test_serial_win32
+    tests/test_serial_win32.c
+    src/terminal.c
+    src/scp.c
+    src/buffer.c
+    src/cell.c
+    src/adjustment.c
+    src/orientable.c
+    src/range.c
+    src/ptx_draw.c
+    src/shim.c
+    ${PTX_TEXT_SOURCES}
+    ${PTX_TEST_PLATFORM_SESSION}
+  )
+  target_include_directories(test_serial_win32 PRIVATE src)
+  ptx_configure_target(test_serial_win32)
+  target_link_libraries(test_serial_win32 PRIVATE ${PTX_SDL3} ${PTX_TEXT_LIBS}
+    vterm Threads::Threads ${PTX_TEST_SYSTEM_LIBS})
+  add_test(NAME serial_win32 COMMAND test_serial_win32)
 else()
   add_executable(test_config
     tests/test_config.c
